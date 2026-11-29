@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Rotation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import java.util.Locale;
 import java.util.Objects;
 
 public record PrinterControlRequest(BlockPos printer, Action action, int x, int y, int z,
@@ -39,6 +40,22 @@ public record PrinterControlRequest(BlockPos printer, Action action, int x, int 
     public static int blocksPerTick(int totalPlacements) {
         if (totalPlacements <= 0) return 1;
         return Math.clamp((totalPlacements + TARGET_BUILD_TICKS - 1) / TARGET_BUILD_TICKS, 1, MAX_BLOCKS_PER_TICK);
+    }
+
+    /** Estimated remaining build time in whole seconds (ceiling, >= 1s while blocks remain). */
+    public static int etaSeconds(int remaining, int total) {
+        if (remaining <= 0 || total <= 0) return 0;
+        int rate = blocksPerTick(total);
+        long ticks = ((long) remaining + rate - 1L) / rate;
+        return (int) Math.max(1L, (ticks + 19L) / 20L);
+    }
+
+    /** Compact human-readable ETA string (e.g. "7s", "2m 15s", "1h 05m"). */
+    public static String formatEta(int seconds) {
+        if (seconds <= 0) return "0s";
+        if (seconds < 60) return seconds + "s";
+        if (seconds < 3600) return (seconds / 60) + "m " + String.format(Locale.ROOT, "%02ds", seconds % 60);
+        return (seconds / 3600) + "h " + String.format(Locale.ROOT, "%02dm", (seconds % 3600) / 60);
     }
 
     public static int analogOutputSignal(boolean hasJob, int done, int total, boolean complete) {

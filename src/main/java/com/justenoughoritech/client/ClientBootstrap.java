@@ -13,6 +13,7 @@ public final class ClientBootstrap {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,SimulatorWidget::handleRelease);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,SimulatorWidget::handleDrag);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,SimulatorWidget::handleScroll);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,SimulatorWidget::handleKey);
         NeoForge.EVENT_BUS.addListener(ClientBootstrap::onLoggingOut);
         modBus.addListener((net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) -> {
                 event.register(com.justenoughoritech.printer.PrinterContent.MENU.get(), PrinterScreen::new);

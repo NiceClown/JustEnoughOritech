@@ -8,6 +8,7 @@ import com.justenoughoritech.printer.PrinterEntity;
 import com.justenoughoritech.printer.PrinterMenu;
 import com.justenoughoritech.printer.PrinterReport;
 import com.justenoughoritech.sim.ReactorLayout;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -244,15 +245,26 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
         }
 
         int total = menu.totalPlacements();
-        int done = menu.progress();
-        float ratio = menu.hasJob() && total > 0 ? Math.clamp(done / (float) total, 0f, 1f) : 0f;
+        int done = Math.max(0, menu.progress());
+        boolean activeJob = menu.hasJob() && total > 0;
+        float ratio = activeJob ? Math.clamp(done / (float) total, 0f, 1f) : 0f;
         int barColor = state == 5 ? 0xFF3C8527
                 : menu.operationMode() == PrinterControlRequest.OperationMode.DECONSTRUCT
                 ? OritechTheme.ORANGE_BRIGHT : OritechTheme.CYAN_DEEP;
         OritechTheme.progressBar(graphics, 9, 47, 170, 11, ratio, barColor);
-        Component progressText = menu.hasJob() && total > 0
-                ? Component.literal(done + " / " + total + " (" + Math.round(ratio * 100f) + "%)")
-                : Component.literal("0 / 0");
+        Component progressText;
+        if (activeJob) {
+            int pct = Math.round(ratio * 100f);
+            String base = done + " / " + total + " (" + pct + "%)";
+            if (done < total && state != 5) {
+                int eta = PrinterControlRequest.etaSeconds(total - done, total);
+                progressText = Component.literal(base + " • ~" + PrinterControlRequest.formatEta(eta));
+            } else {
+                progressText = Component.literal(base);
+            }
+        } else {
+            progressText = Component.literal("0 / 0");
+        }
         textViewport.line(graphics, font, progressText, 12, 49, 164, OritechTheme.TEXT_LIGHT, true);
 
         Component faceLabel = !menu.hasJob()
@@ -288,6 +300,20 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
         }
         if (x >= 9 && x < 27 && y >= 25 && y < 43 && !menu.getSlot(0).hasItem()) {
             graphics.setTooltipForNextFrame(font, tr("printer_slot_tip"), mouseX, mouseY);
+            return;
+        }
+        if (x >= 9 && x < 179 && y >= 47 && y < 58 && menu.hasJob() && menu.totalPlacements() > 0) {
+            int total = menu.totalPlacements();
+            int done = Math.max(0, menu.progress());
+            int rate = PrinterControlRequest.blocksPerTick(total);
+            int remaining = Math.max(0, total - done);
+            var list = new ArrayList<Component>(2);
+            list.add(tr("printer_speed", rate, rate * 20).copy().withStyle(ChatFormatting.AQUA));
+            if (remaining > 0 && menu.state() != 5) {
+                int eta = PrinterControlRequest.etaSeconds(remaining, total);
+                list.add(tr("printer_eta", PrinterControlRequest.formatEta(eta), remaining).copy().withStyle(ChatFormatting.GRAY));
+            }
+            graphics.setComponentTooltipForNextFrame(font, list, mouseX, mouseY);
             return;
         }
         for (var tip : tips) {

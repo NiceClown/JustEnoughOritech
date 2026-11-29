@@ -117,7 +117,8 @@ public final class JEOJadePlugin implements IWailaPlugin {
             tooltip.add(Component.translatable("gui.just_enough_oritech.printer_state." + state).withStyle(stateColor));
 
             int done = Math.max(0, data.getIntOr("done", 0));
-            int total = Math.max(1, data.getIntOr("total", 1));
+            int rawTotal = data.getIntOr("total", 0);
+            int total = Math.max(1, rawTotal);
             float ratio = Math.clamp(done / (float) total, 0f, 1f);
             int barColor = state == 5 ? 0xFF3C8527
                     : (mode == PrinterControlRequest.OperationMode.DECONSTRUCT ? 0xFFD18B33 : 0xFF35B8CC);
@@ -127,6 +128,14 @@ public final class JEOJadePlugin implements IWailaPlugin {
                     progressLabel,
                     JadeUI.progressStyle(),
                     BoxStyle.DEFAULT_NESTED_BOX)));
+            if (rawTotal > 0 && done < rawTotal && state != 5) {
+                int rate = PrinterControlRequest.blocksPerTick(rawTotal);
+                int eta = PrinterControlRequest.etaSeconds(rawTotal - done, rawTotal);
+                tooltip.add(Component.translatable("gui.just_enough_oritech.jade.speed_eta",
+                        Component.literal(Integer.toString(rate)).withStyle(ChatFormatting.AQUA),
+                        Component.literal(PrinterControlRequest.formatEta(eta)).withStyle(ChatFormatting.AQUA)
+                ).withStyle(ChatFormatting.GRAY));
+            }
 
             int missingCount = data.getIntOr("missingCount", 0);
             if (missingCount > 0) {

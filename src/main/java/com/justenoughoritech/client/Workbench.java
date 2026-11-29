@@ -6,7 +6,10 @@ import com.justenoughoritech.sim.ReactorInputs;
 import com.justenoughoritech.sim.ReactorSimulation;
 import com.justenoughoritech.sim.ReactorDesigner;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,6 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Workbench {
     public static final Workbench INSTANCE = new Workbench();
+    public static final int MAX_HISTORY = 32;
+    public enum Symmetry { OFF, X, Z, QUAD }
+    public record Pattern(int width, int length, ReactorParts.Part[] cells) {
+        public ReactorParts.Part get(int x, int z) { return cells[z * width + x]; }
+    }
     private static final ExecutorService AUTO_DESIGN_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "JustEnoughOritech Auto Design");
         thread.setDaemon(true);
@@ -28,6 +36,9 @@ public final class Workbench {
     public int selectedLayer;
     public int gridOffsetX, gridOffsetZ, blockOffset;
     public int cursorX, cursorZ;
+    public Symmetry symmetry = Symmetry.OFF;
+    public Pattern clipboard;
+    public boolean pasteMode;
     public boolean layersMode, running, blocksMode, heatmap3d;
     public boolean showEditArea=true;
     public final org.joml.Quaternionf previewOrientation = AssemblyPreview.defaultOrientation();
@@ -38,6 +49,8 @@ public final class Workbench {
     public int speed = 1;
     boolean partsLoaded;
     private int revision;
+    private final ArrayDeque<ReactorLayout> undoStack = new ArrayDeque<>();
+    private final ArrayDeque<ReactorLayout> redoStack = new ArrayDeque<>();
     boolean designing;
     CompletableFuture<ReactorDesigner.Result> autoDesignFuture;
     AtomicBoolean autoDesignCancelled;
@@ -103,7 +116,125 @@ public final class Workbench {
     public ReactorParts.Part selected() {
         return parts.get(Math.floorMod(selectedPart, parts.size()));
     }
-    public void cyclePart(int delta) { selectedPart = Math.floorMod(selectedPart + delta, parts.size()); }
+    public void cyclePart(int delta) {
+        selectedPart = Math.floorMod(selectedPart + delta, parts.size());
+        pasteMode = false;
+    }
+
+    public boolean selectPart(ReactorParts.Part part) {
+        if (parts.isEmpty()) return false;
+        boolean empty = part == null || part.kind() == ReactorParts.Kind.EMPTY;
+        for (int i = 0; i < parts.size(); i++) {
+            var candidate = parts.get(i);
+            if (empty ? candidate.kind() == ReactorParts.Kind.EMPTY
+                    : candidate.kind() != ReactorParts.Kind.EMPTY && Objects.equals(candidate.id(), part.id())) {
+                selectedPart = i;
+                pasteMode = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void cycleSymmetry() {
+        var values = Symmetry.values();
+        symmetry = values[(symmetry.ordinal() + 1) % values.length];
+    }
+
+    public static List<int[]> mirrorCoords(int x, int z, int width, int length, Symmetry symmetry) {
+        if (width <= 0 || length <= 0 || x < 0 || x >= width || z < 0 || z >= length) return List.of();
+        Symmetry mode = symmetry == null ? Symmetry.OFF : symmetry;
+        if (mode == Symmetry.OFF) return List.of(new int[]{x, z});
+        int mx = width - 1 - x;
+        int mz = length - 1 - z;
+        var out = new ArrayList<int[]>(4);
+        out.add(new int[]{x, z});
+        if ((mode == Symmetry.X || mode == Symmetry.QUAD) && mx != x) out.add(new int[]{mx, z});
+        if ((mode == Symmetry.Z || mode == Symmetry.QUAD) && mz != z) out.add(new int[]{x, mz});
+        if (mode == Symmetry.QUAD && mx != x && mz != z) out.add(new int[]{mx, mz});
+        return List.copyOf(out);
+    }
+
+    public boolean copyRegion(int minX, int minZ, int maxX, int maxZ) {
+        int w = layout.width(), l = layout.length();
+        if (w <= 0 || l <= 0) return false;
+        int x0 = Math.clamp(Math.min(minX, maxX), 0, w - 1);
+        int x1 = Math.clamp(Math.max(minX, maxX), 0, w - 1);
+        int z0 = Math.clamp(Math.min(minZ, maxZ), 0, l - 1);
+        int z1 = Math.clamp(Math.max(minZ, maxZ), 0, l - 1);
+        int cw = x1 - x0 + 1, cl = z1 - z0 + 1;
+        var copied = new ReactorParts.Part[cw * cl];
+        for (int dz = 0; dz < cl; dz++) {
+            for (int dx = 0; dx < cw; dx++) {
+                copied[dz * cw + dx] = layout.get(x0 + dx, z0 + dz);
+            }
+        }
+        clipboard = new Pattern(cw, cl, copied);
+        return true;
+    }
+
+    /** Stamp one full copy on a single cell (min==max) or tile across a dragged rectangle, respecting symmetry. */
+    public boolean pasteRegion(int minX, int minZ, int maxX, int maxZ) {
+        if (clipboard == null) return false;
+        int w = layout.width(), l = layout.length();
+        if (w <= 0 || l <= 0) return false;
+        int x0 = Math.clamp(Math.min(minX, maxX), 0, w - 1);
+        int z0 = Math.clamp(Math.min(minZ, maxZ), 0, l - 1);
+        boolean single = minX == maxX && minZ == maxZ;
+        int x1 = single ? Math.min(w - 1, x0 + clipboard.width() - 1) : Math.clamp(Math.max(minX, maxX), 0, w - 1);
+        int z1 = single ? Math.min(l - 1, z0 + clipboard.length() - 1) : Math.clamp(Math.max(minZ, maxZ), 0, l - 1);
+        boolean changed = false;
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x++) {
+                var part = clipboard.get((x - x0) % clipboard.width(), (z - z0) % clipboard.length());
+                for (int[] pos : mirrorCoords(x, z, w, l, symmetry)) {
+                    if (!layout.get(pos[0], pos[1]).equals(part)) {
+                        if (!changed) {
+                            recordUndo();
+                            changed = true;
+                        }
+                        layout.set(pos[0], pos[1], part);
+                    }
+                }
+            }
+        }
+        if (changed) edited();
+        return changed;
+    }
+
+    void clearClipboard() {
+        clipboard = null;
+        pasteMode = false;
+    }
+
+    public void recordUndo() {
+        undoStack.push(layout.copy());
+        while (undoStack.size() > MAX_HISTORY) undoStack.removeLast();
+        redoStack.clear();
+    }
+
+    public boolean undo() {
+        if (undoStack.isEmpty()) return false;
+        redoStack.push(layout.copy());
+        while (redoStack.size() > MAX_HISTORY) redoStack.removeLast();
+        layout.replaceWith(undoStack.pop());
+        edited();
+        return true;
+    }
+
+    public boolean redo() {
+        if (redoStack.isEmpty()) return false;
+        undoStack.push(layout.copy());
+        while (undoStack.size() > MAX_HISTORY) undoStack.removeLast();
+        layout.replaceWith(redoStack.pop());
+        edited();
+        return true;
+    }
+
+    void clearHistory() {
+        undoStack.clear();
+        redoStack.clear();
+    }
     public void start() {
         if (ClientRuntimeConfig.compatibility() == ClientRuntimeConfig.Compatibility.WAITING) return;
         refreshParts();
@@ -151,6 +282,7 @@ public final class Workbench {
         lastWrittenBlueprint = null;
         blueprintStatus = null;
         blueprintStatusError = false;
+        clearClipboard();
     }
 
     public void clearBlueprintStatus() {
@@ -226,6 +358,7 @@ public final class Workbench {
     }
 
     public void applyDesign(ReactorDesigner.Design design,long target) {
+        recordUndo();
         layout.replaceWith(design.layout());
         edited();
         if (design.dangerous()) {
@@ -239,6 +372,7 @@ public final class Workbench {
 
     public void loadBlueprint(String name, ReactorLayout next) {
         if (next == null) return;
+        recordUndo();
         layout.replaceWith(next);
         blueprintName = com.justenoughoritech.printer.BlueprintData.sanitizeName(name);
         edited();

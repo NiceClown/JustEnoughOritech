@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1 — Layer Slice Ghosts, In-Hand Blueprints, Editor QoL & Printer ETA
+
+Just Enough Oritech by **NiceClown**.
+
+Version **1.0.1** focuses on everyday building and reactor-editing ergonomics: layer-by-layer world ghost slicing, direct in-hand **Reactor Blueprint** actions and Shift stats tooltips, middle-click eyedropper / Undo-Redo / mirror symmetry brushing in the JEI simulator, and live build speed + ETA readouts in both the 3D Printer GUI and Jade HUD.
+
+- **Layer-by-layer world ghost slicing (`ProjectionController`)**: press **`V`** (`key.just_enough_oritech.projection_layer`) while a world projection is active to toggle single-layer mode, snapping to the lowest incomplete layer, highlighting the active slice with a horizontal frame, stepping layers via **`[` / `]`** or **`Alt + Mouse Wheel`**, and automatically advancing to the next incomplete layer once the current slice is complete.
+- **Right-click Reactor Blueprint in hand & Shift stats tooltip (`ReactorBlueprintItem`, `ProjectionController`)**: right-click a written **Reactor Blueprint** in hand to toggle its world projection directly (anchored or free-aim), **`Shift + RMB`** in air to load it into the simulator and open JEI (keeping `Shift + RMB` on a Reactor Controller for world scanning), and hold **`Shift`** over the item tooltip to view total block count, estimated raw RF/t, and hand-use shortcuts.
+- **Core Editor QoL (`Workbench`, `SimulatorWidget`, `ClientBootstrap`)**: added **middle-click (MMB)** block eyedropper, bounded 32-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), a **Mirror Symmetry Brush** (`Off` / `X` / `Z` / `4×`) with live cyan mirrored drag previews, and **Copy & Paste Pattern Stamp / Tiling** (`Shift+LMB` drag to copy any block pattern, `Ctrl+C` / `Ctrl+V`, `Copy`/`Paste` button, live hover stamp preview, LMB click to stamp once or drag to tile across a region, `RMB`/`Esc` to exit stamp mode).
+- **Printer Build Speed & ETA Display (`PrinterControlRequest`, `PrinterScreen`, `JEOJadePlugin`)**: added shared `etaSeconds` / `formatEta` helpers, live `~ETA` inside the 3D Printer progress bar with a hover tooltip showing speed (`blk/t`, `blk/s`) and remaining blocks/ETA, and a matching speed + ETA line in the optional **Jade** HUD (without extra NBT tags).
+
 ## 1.0.0 — Oritech UI Redesign, Translucent Ghosts, Blueprint Bench & Mega-Reactors
 
 Just Enough Oritech by **NiceClown**.

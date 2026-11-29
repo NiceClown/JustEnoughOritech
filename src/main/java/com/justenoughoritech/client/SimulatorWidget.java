@@ -13,6 +13,7 @@ import mezz.jei.api.gui.widgets.IRecipeWidget;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.navigation.ScreenPosition;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,13 +44,16 @@ public final class SimulatorWidget implements IRecipeWidget {
     private static final int COOL = 0xFF418C50, WARM = 0xFFBE9D3D, HOT = 0xFFFF414A, SELECTED = 0xFFFFDA66;
     private static final int WARM_THRESHOLD = 65, HOT_THRESHOLD = 100;
     private static final Workbench WB = Workbench.INSTANCE;
+    private enum DragMode { PAINT, ERASE, COPY, PASTE }
     private static Viewport viewport;
     private static Viewport scrollbarDrag;
     private static Viewport previewDrag;
     private static Viewport gridDrag;
     private static int gridDragButton = -1, gridDragStartX, gridDragStartZ, gridDragEndX, gridDragEndZ;
+    private static DragMode gridDragMode;
     private final float scale;
     private final TextViewport textViewport = new TextViewport();
+    private double lastMouseX = -1, lastMouseY = -1;
     private int previewRevision = -1;
     private int previewLayer = -2;
     private boolean previewHeat;
@@ -86,6 +91,8 @@ public final class SimulatorWidget implements IRecipeWidget {
     public void drawWidget(GuiGraphicsExtractor graphics, double mouseX, double mouseY) {
         WB.refreshParts();
         WB.refreshInputs();
+        lastMouseX = mouseX / scale;
+        lastMouseY = mouseY / scale;
         var pose = graphics.pose();
         pose.pushMatrix();
         pose.scale(scale);
@@ -109,19 +116,42 @@ public final class SimulatorWidget implements IRecipeWidget {
         viewport = null;
         if (scrollbarDrag != null && scrollbarDrag.screen() != event.getScreen()) scrollbarDrag = null;
         if (previewDrag != null && previewDrag.screen() != event.getScreen()) previewDrag = null;
-        if (gridDrag != null && gridDrag.screen() != event.getScreen()) gridDrag = null;
+        if (gridDrag != null && gridDrag.screen() != event.getScreen()) {
+            gridDrag = null;
+            gridDragButton = -1;
+            gridDragMode = null;
+        }
     }
 
     static void handlePress(ScreenEvent.MouseButtonPressed.Pre event) {
         var view = viewport;
         if (view == null || !view.contains(event.getScreen(), event.getMouseX(), event.getMouseY())) return;
         double x = view.x(event.getMouseX()), y = view.y(event.getMouseY());
+        if (event.getButton() == 2 && grid(x, y)) {
+            int cx = WB.gridOffsetX + (int) (x - GX) / CELL;
+            int cz = WB.gridOffsetZ + (int) (y - GY) / CELL;
+            if (cx >= 0 && cx < WB.layout.width() && cz >= 0 && cz < WB.layout.length()) {
+                WB.selectPart(WB.layout.get(cx, cz));
+                WB.cursorX = cx;
+                WB.cursorZ = cz;
+                event.setCanceled(true);
+                return;
+            }
+        }
         if ((event.getButton() == 0 || event.getButton() == 1) && grid(x, y)) {
+            if (event.getButton() == 1 && WB.pasteMode) {
+                WB.pasteMode = false;
+                event.setCanceled(true);
+                return;
+            }
             int cx = WB.gridOffsetX + (int) (x - GX) / CELL;
             int cz = WB.gridOffsetZ + (int) (y - GY) / CELL;
             if (cx >= 0 && cx < WB.layout.width() && cz >= 0 && cz < WB.layout.length()) {
                 gridDrag = view;
                 gridDragButton = event.getButton();
+                gridDragMode = event.getButton() == 1 ? DragMode.ERASE
+                        : (Minecraft.getInstance().hasShiftDown() || event.getMouseButtonEvent().hasShiftDown()) ? DragMode.COPY
+                        : (WB.pasteMode && WB.clipboard != null ? DragMode.PASTE : DragMode.PAINT);
                 gridDragStartX = gridDragEndX = cx;
                 gridDragStartZ = gridDragEndZ = cz;
                 event.setCanceled(true);
@@ -137,23 +167,40 @@ public final class SimulatorWidget implements IRecipeWidget {
         boolean handled = false;
         if (gridDrag != null && event.getButton() == gridDragButton) {
             if (gridDrag.screen() == event.getScreen()) {
+                int width = WB.layout.width(), length = WB.layout.length();
                 int minX = Math.max(0, Math.min(gridDragStartX, gridDragEndX));
-                int maxX = Math.min(WB.layout.width() - 1, Math.max(gridDragStartX, gridDragEndX));
+                int maxX = Math.min(width - 1, Math.max(gridDragStartX, gridDragEndX));
                 int minZ = Math.max(0, Math.min(gridDragStartZ, gridDragEndZ));
-                int maxZ = Math.min(WB.layout.length() - 1, Math.max(gridDragStartZ, gridDragEndZ));
-                var part = gridDragButton == 1 ? ReactorParts.Part.EMPTY : WB.selected();
-                for (int z = minZ; z <= maxZ; z++) {
-                    for (int x = minX; x <= maxX; x++) {
-                        WB.layout.set(x, z, part);
+                int maxZ = Math.min(length - 1, Math.max(gridDragStartZ, gridDragEndZ));
+                if (gridDragMode == DragMode.COPY) {
+                    if (WB.copyRegion(minX, minZ, maxX, maxZ)) WB.pasteMode = true;
+                } else if (gridDragMode == DragMode.PASTE) {
+                    WB.pasteRegion(minX, minZ, maxX, maxZ);
+                } else {
+                    var part = gridDragMode == DragMode.ERASE ? ReactorParts.Part.EMPTY : WB.selected();
+                    boolean changed = false;
+                    for (int z = minZ; z <= maxZ; z++) {
+                        for (int x = minX; x <= maxX; x++) {
+                            for (int[] pos : Workbench.mirrorCoords(x, z, width, length, WB.symmetry)) {
+                                if (!WB.layout.get(pos[0], pos[1]).equals(part)) {
+                                    if (!changed) {
+                                        WB.recordUndo();
+                                        changed = true;
+                                    }
+                                    WB.layout.set(pos[0], pos[1], part);
+                                }
+                            }
+                        }
                     }
+                    if (changed) WB.edited();
                 }
-                WB.cursorX = Math.clamp(gridDragEndX, 0, WB.layout.width() - 1);
-                WB.cursorZ = Math.clamp(gridDragEndZ, 0, WB.layout.length() - 1);
-                WB.edited();
+                WB.cursorX = Math.clamp(gridDragEndX, 0, width - 1);
+                WB.cursorZ = Math.clamp(gridDragEndZ, 0, length - 1);
                 handled = true;
             }
             gridDrag = null;
             gridDragButton = -1;
+            gridDragMode = null;
         }
         if (scrollbarDrag != null && event.getButton() == 0) {
             if (scrollbarDrag.screen() == event.getScreen()) handled = true;
@@ -197,6 +244,62 @@ public final class SimulatorWidget implements IRecipeWidget {
                 event.getScrollDeltaX(), event.getScrollDeltaY())) event.setCanceled(true);
     }
 
+    static void handleKey(ScreenEvent.KeyPressed.Pre event) {
+        var view = viewport;
+        if (view == null || view.screen() != event.getScreen()) return;
+        if (event.getScreen().getFocused() instanceof EditBox) return;
+        var key = event.getKeyEvent();
+        if (key.key() == GLFW.GLFW_KEY_ESCAPE && WB.pasteMode) {
+            WB.pasteMode = false;
+            gridDrag = null;
+            gridDragButton = -1;
+            gridDragMode = null;
+            event.setCanceled(true);
+            return;
+        }
+        if (!(key.hasControlDownWithQuirk() || key.hasControlDown()) || key.hasAltDown()) return;
+        boolean handled = false;
+        if (key.key() == GLFW.GLFW_KEY_Z) {
+            handled = key.hasShiftDown() ? WB.redo() : WB.undo();
+        } else if (key.key() == GLFW.GLFW_KEY_Y && !key.hasShiftDown()) {
+            handled = WB.redo();
+        } else if (key.key() == GLFW.GLFW_KEY_C && !key.hasShiftDown()) {
+            copyVisibleGrid();
+            handled = true;
+        } else if (key.key() == GLFW.GLFW_KEY_V && !key.hasShiftDown() && WB.clipboard != null) {
+            int[] hovered = view.widget().hoveredGridCell();
+            int tx = hovered != null ? hovered[0] : WB.cursorX;
+            int tz = hovered != null ? hovered[1] : WB.cursorZ;
+            WB.pasteRegion(tx, tz, tx, tz);
+            WB.cursorX = tx;
+            WB.cursorZ = tz;
+            handled = true;
+        }
+        if (handled) {
+            gridDrag = null;
+            gridDragButton = -1;
+            gridDragMode = null;
+            event.setCanceled(true);
+        }
+    }
+
+    private static void copyVisibleGrid() {
+        int w = WB.layout.width(), l = WB.layout.length();
+        if (w <= 0 || l <= 0) return;
+        if (WB.copyRegion(WB.gridOffsetX, WB.gridOffsetZ,
+                Math.min(w - 1, WB.gridOffsetX + GRID - 1),
+                Math.min(l - 1, WB.gridOffsetZ + GRID - 1))) {
+            WB.pasteMode = true;
+        }
+    }
+
+    private int[] hoveredGridCell() {
+        if (!grid(lastMouseX, lastMouseY)) return null;
+        int cx = WB.gridOffsetX + (int) (lastMouseX - GX) / CELL;
+        int cz = WB.gridOffsetZ + (int) (lastMouseY - GY) / CELL;
+        return cx >= 0 && cx < WB.layout.width() && cz >= 0 && cz < WB.layout.length() ? new int[]{cx, cz} : null;
+    }
+
     private void drawEditor(GuiGraphicsExtractor g) {
         OritechTheme.panel(g, 0, 0, MAIN_W, H);
         OritechTheme.headerBar(g, 1, 1, MAIN_W - 2, 25);
@@ -218,7 +321,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                 compatibility == ClientRuntimeConfig.Compatibility.VERIFIED ? OritechTheme.STATUS_OK : OritechTheme.STATUS_ALERT);
         drawHeatLegend(g);
 
-        text(g, GX, 31, 94, tr("interior", WB.layout.width(), WB.layout.length()), OritechTheme.TEXT_DARK);
+        text(g, GX, 31, 60, tr("interior", WB.layout.width(), WB.layout.length()), OritechTheme.TEXT_DARK);
         drawGrid(g);
         var selected = WB.selected().block();
         text(g, GX, 129, 94, tr("selected", selected == null ? tr("empty") : selected.getName()), OritechTheme.TEXT_DARK);
@@ -228,8 +331,8 @@ public final class SimulatorWidget implements IRecipeWidget {
         } else {
             g.fill(PART_SLOT_X + 1, PART_SLOT_Y + 1, PART_SLOT_X + 17, PART_SLOT_Y + 17, 0x70232930);
         }
-        text(g, GX, 191, 94, tr("layer_number", WB.selectedLayer + 1, WB.layout.height()), OritechTheme.TEXT_DARK_MUTED);
-        text(g, GX, 201, 94, tr("ports", WB.layout.energyPorts()), OritechTheme.TEXT_DARK_MUTED);
+        text(g, GX, 191, 52, tr("layer_number", WB.selectedLayer + 1, WB.layout.height()), OritechTheme.TEXT_DARK_MUTED);
+        text(g, GX, 201, 52, tr("ports", WB.layout.energyPorts()), OritechTheme.TEXT_DARK_MUTED);
 
         text(g, 111, 32, 53, tr(WB.layersMode ? "preview_layer" : "preview_3d"), OritechTheme.TEXT_DARK);
         int editWidth = Math.min(GRID, WB.layout.width() - WB.gridOffsetX);
@@ -355,21 +458,55 @@ public final class SimulatorWidget implements IRecipeWidget {
             }
         }
         if (gridDrag != null && gridDrag.screen() == Minecraft.getInstance().screen) {
-            int selMinX = Math.max(WB.gridOffsetX, Math.min(gridDragStartX, gridDragEndX));
-            int selMaxX = Math.min(WB.gridOffsetX + GRID - 1, Math.min(WB.layout.width() - 1, Math.max(gridDragStartX, gridDragEndX)));
-            int selMinZ = Math.max(WB.gridOffsetZ, Math.min(gridDragStartZ, gridDragEndZ));
-            int selMaxZ = Math.min(WB.gridOffsetZ + GRID - 1, Math.min(WB.layout.length() - 1, Math.max(gridDragStartZ, gridDragEndZ)));
+            int width = WB.layout.width(), length = WB.layout.length();
+            int dragMinX = Math.max(0, Math.min(gridDragStartX, gridDragEndX));
+            int dragMaxX = Math.min(width - 1, Math.max(gridDragStartX, gridDragEndX));
+            int dragMinZ = Math.max(0, Math.min(gridDragStartZ, gridDragEndZ));
+            int dragMaxZ = Math.min(length - 1, Math.max(gridDragStartZ, gridDragEndZ));
+            if (gridDragMode == DragMode.PASTE && WB.clipboard != null) {
+                boolean single = dragMinX == dragMaxX && dragMinZ == dragMaxZ;
+                int endX = single ? Math.min(width - 1, dragMinX + WB.clipboard.width() - 1) : dragMaxX;
+                int endZ = single ? Math.min(length - 1, dragMinZ + WB.clipboard.length() - 1) : dragMaxZ;
+                drawPatternPreview(g, dragMinX, dragMinZ, endX, endZ, WB.clipboard);
+                return;
+            }
+            boolean copy = gridDragMode == DragMode.COPY;
+            boolean erase = gridDragMode == DragMode.ERASE;
+            var dragPart = WB.selected().block();
+            if (!copy && WB.symmetry != Workbench.Symmetry.OFF && dragMinX <= dragMaxX && dragMinZ <= dragMaxZ) {
+                for (int vz = 0; vz < GRID; vz++) {
+                    for (int vx = 0; vx < GRID; vx++) {
+                        int cx = WB.gridOffsetX + vx, cz = WB.gridOffsetZ + vz;
+                        if (cx >= width || cz >= length) continue;
+                        if (cx >= dragMinX && cx <= dragMaxX && cz >= dragMinZ && cz <= dragMaxZ) continue;
+                        boolean mirrored = false;
+                        for (int[] pos : Workbench.mirrorCoords(cx, cz, width, length, WB.symmetry)) {
+                            if (pos[0] >= dragMinX && pos[0] <= dragMaxX && pos[1] >= dragMinZ && pos[1] <= dragMaxZ) {
+                                mirrored = true;
+                                break;
+                            }
+                        }
+                        if (!mirrored) continue;
+                        int px = GX + vx * CELL, py = GY + vz * CELL;
+                        g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x3356C8DB);
+                        if (!erase && dragPart != null) g.fakeItem(new ItemStack(dragPart), px, py);
+                        g.outline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
+                    }
+                }
+            }
+            int selMinX = Math.max(WB.gridOffsetX, dragMinX);
+            int selMaxX = Math.min(WB.gridOffsetX + GRID - 1, dragMaxX);
+            int selMinZ = Math.max(WB.gridOffsetZ, dragMinZ);
+            int selMaxZ = Math.min(WB.gridOffsetZ + GRID - 1, dragMaxZ);
             if (selMinX <= selMaxX && selMinZ <= selMaxZ) {
-                boolean erase = gridDragButton == 1;
-                int fill = erase ? 0x55FF4A4A : 0x554CF570;
-                int border = erase ? 0xFFFF5A5A : 0xFF57FF6A;
-                var dragPart = WB.selected().block();
+                int fill = copy ? 0x44FFD258 : erase ? 0x55FF4A4A : 0x554CF570;
+                int border = copy ? 0xFFFFD258 : erase ? 0xFFFF5A5A : 0xFF57FF6A;
                 for (int gz = selMinZ; gz <= selMaxZ; gz++) {
                     for (int gx = selMinX; gx <= selMaxX; gx++) {
                         int px = GX + (gx - WB.gridOffsetX) * CELL;
                         int py = GY + (gz - WB.gridOffsetZ) * CELL;
                         g.fill(px, py, px + CELL - 1, py + CELL - 1, fill);
-                        if (!erase && dragPart != null) {
+                        if (!copy && !erase && dragPart != null) {
                             g.fakeItem(new ItemStack(dragPart), px, py);
                         }
                     }
@@ -380,7 +517,56 @@ public final class SimulatorWidget implements IRecipeWidget {
                 int bh = (selMaxZ - selMinZ + 1) * CELL - 1;
                 g.outline(bx, bz, bw, bh, border);
             }
+        } else if (WB.pasteMode && WB.clipboard != null) {
+            int[] hovered = hoveredGridCell();
+            if (hovered != null) {
+                int endX = Math.min(WB.layout.width() - 1, hovered[0] + WB.clipboard.width() - 1);
+                int endZ = Math.min(WB.layout.length() - 1, hovered[1] + WB.clipboard.length() - 1);
+                drawPatternPreview(g, hovered[0], hovered[1], endX, endZ, WB.clipboard);
+            }
         }
+    }
+
+    private void drawPatternPreview(GuiGraphicsExtractor g, int minX, int minZ, int maxX, int maxZ, Workbench.Pattern pattern) {
+        int width = WB.layout.width(), length = WB.layout.length();
+        if (WB.symmetry != Workbench.Symmetry.OFF) {
+            for (int vz = 0; vz < GRID; vz++) {
+                for (int vx = 0; vx < GRID; vx++) {
+                    int cx = WB.gridOffsetX + vx, cz = WB.gridOffsetZ + vz;
+                    if (cx >= width || cz >= length) continue;
+                    if (cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ) continue;
+                    ReactorParts.Part mirroredPart = null;
+                    for (int[] pos : Workbench.mirrorCoords(cx, cz, width, length, WB.symmetry)) {
+                        if (pos[0] >= minX && pos[0] <= maxX && pos[1] >= minZ && pos[1] <= maxZ) {
+                            mirroredPart = pattern.get((pos[0] - minX) % pattern.width(), (pos[1] - minZ) % pattern.length());
+                            break;
+                        }
+                    }
+                    if (mirroredPart == null) continue;
+                    int px = GX + vx * CELL, py = GY + vz * CELL;
+                    g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x3356C8DB);
+                    if (mirroredPart.block() != null) g.fakeItem(new ItemStack(mirroredPart.block()), px, py);
+                    g.outline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
+                }
+            }
+        }
+        int selMinX = Math.max(WB.gridOffsetX, minX);
+        int selMaxX = Math.min(WB.gridOffsetX + GRID - 1, maxX);
+        int selMinZ = Math.max(WB.gridOffsetZ, minZ);
+        int selMaxZ = Math.min(WB.gridOffsetZ + GRID - 1, maxZ);
+        if (selMinX > selMaxX || selMinZ > selMaxZ) return;
+        for (int gz = selMinZ; gz <= selMaxZ; gz++) {
+            for (int gx = selMinX; gx <= selMaxX; gx++) {
+                int px = GX + (gx - WB.gridOffsetX) * CELL;
+                int py = GY + (gz - WB.gridOffsetZ) * CELL;
+                var part = pattern.get((gx - minX) % pattern.width(), (gz - minZ) % pattern.length());
+                g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x444CF570);
+                if (part.block() != null) g.fakeItem(new ItemStack(part.block()), px, py);
+            }
+        }
+        int bx = GX + (selMinX - WB.gridOffsetX) * CELL;
+        int bz = GY + (selMinZ - WB.gridOffsetZ) * CELL;
+        g.outline(bx, bz, (selMaxX - selMinX + 1) * CELL - 1, (selMaxZ - selMinZ + 1) * CELL - 1, 0xFF57FF6A);
     }
 
     private void drawHeatLegend(GuiGraphicsExtractor g) {
@@ -560,6 +746,16 @@ public final class SimulatorWidget implements IRecipeWidget {
 
     private List<Control> buttons() {
         var controls = new ArrayList<Control>();
+        Component symLabel = switch (WB.symmetry) {
+            case OFF -> tr("symmetry.off");
+            case X -> tr("symmetry.x");
+            case Z -> tr("symmetry.z");
+            case QUAD -> tr("symmetry.quad");
+        };
+        controls.add(new Control(68, 29, 32, 12, symLabel,
+                tr("control.symmetry", WB.symmetry == Workbench.Symmetry.OFF ? tr("none") : symLabel), true,
+                WB.symmetry == Workbench.Symmetry.OFF ? OritechTheme.ButtonStyle.DARK : OritechTheme.ButtonStyle.GREEN,
+                WB::cycleSymmetry));
         controls.add(stepControl(7, 140, "width_minus", step -> resize(-step, 0)));
         controls.add(stepControl(30, 140, "width_plus", step -> resize(step, 0)));
         controls.add(stepControl(55, 140, "length_minus", step -> resize(0, -step)));
@@ -574,6 +770,16 @@ public final class SimulatorWidget implements IRecipeWidget {
                 true, OritechTheme.ButtonStyle.DARK, () -> WB.cyclePart(1)));
         controls.add(new Control(55, 173, 45, 16, tr("preview"), tr("control.preview"),
                 true, OritechTheme.ButtonStyle.DARK, ProjectionController::begin));
+        if (WB.clipboard == null) {
+            controls.add(new Control(60, 192, 40, 16, tr("copy"), tr("control.copy_empty"),
+                    true, OritechTheme.ButtonStyle.DARK, SimulatorWidget::copyVisibleGrid));
+        } else {
+            controls.add(new Control(60, 192, 40, 16,
+                    WB.pasteMode ? Component.literal(WB.clipboard.width() + "×" + WB.clipboard.length()) : tr("paste"),
+                    tr(WB.pasteMode ? "control.paste_active" : "control.paste_ready", WB.clipboard.width(), WB.clipboard.length()),
+                    true, WB.pasteMode ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.ORANGE,
+                    () -> WB.pasteMode = !WB.pasteMode));
+        }
         controls.add(arrow(7, 212, "<", "layer_previous", () -> layer(-1)));
         controls.add(arrow(24, 212, ">", "layer_next", () -> layer(1)));
         controls.add(stepControl(55, 212, "port_minus", step -> ports(-step)));
@@ -731,17 +937,33 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private void resize(int dx, int dz) {
-        WB.layout.resize(WB.layout.width() + dx, WB.layout.length() + dz, ClientRuntimeConfig.config().maxSize());
+        int max = ClientRuntimeConfig.config().maxSize();
+        int nextW = Math.max(1, Math.min(max, WB.layout.width() + dx));
+        int nextL = Math.max(1, Math.min(max, WB.layout.length() + dz));
+        if (nextW == WB.layout.width() && nextL == WB.layout.length()) return;
+        WB.recordUndo();
+        WB.layout.resize(nextW, nextL, max);
         WB.edited();
     }
 
     private void height(int dy) {
-        WB.layout.setHeight(WB.layout.height() + dy, ClientRuntimeConfig.config().maxSize());
+        int max = ClientRuntimeConfig.config().maxSize();
+        int nextH = Math.max(1, Math.min(max, WB.layout.height() + dy));
+        if (nextH == WB.layout.height()) return;
+        WB.recordUndo();
+        WB.layout.setHeight(nextH, max);
         WB.edited();
     }
 
     private void layer(int delta) { WB.selectedLayer = Math.floorMod(WB.selectedLayer + delta, WB.layout.height()); }
-    private void ports(int delta) { WB.layout.setEnergyPorts(WB.layout.energyPorts() + delta); WB.edited(); }
+    private void ports(int delta) {
+        int maxPorts = Math.max(1, ReactorLayout.maxEnergyPorts(WB.layout.width(), WB.layout.length(), WB.layout.height()));
+        int next = Math.clamp(WB.layout.energyPorts() + delta, 1, maxPorts);
+        if (next == WB.layout.energyPorts()) return;
+        WB.recordUndo();
+        WB.layout.setEnergyPorts(next);
+        WB.edited();
+    }
     private void fuel(int delta) { WB.selectedFuel += delta; WB.edited(); }
     private void coolant(int delta) { WB.selectedCoolant += delta; WB.edited(); }
 

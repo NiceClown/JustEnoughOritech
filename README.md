@@ -1,15 +1,27 @@
 # Just Enough Oritech
 
-JEI multiblock reactor planner, live 3D thermal simulator, and autonomous 3D Printer for **Oritech** (Minecraft **26.1.2** / NeoForge).
+JEI multiblock reactor planner, live 3D thermal simulator, layer-by-layer world hologram guide, and autonomous 3D Printer for **Oritech** (Minecraft **26.1.2** / NeoForge).
 
 Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
+
+<p align="center">
+  <img src="docs/media/demo-101-intro.gif" alt="Just Enough Oritech 1.0.1 Feature Walkthrough: Symmetry, Copy & Paste, Blueprint Actions, Layer Slicing, Printer ETA & Jade" width="98%"/>
+</p>
 
 <p align="center">
   <img src="docs/media/demo-heatmap-orbit.gif" alt="3D Thermal Heatmap and 360-degree Orbit" width="49%"/>
   <img src="docs/media/demo-printer-build.gif" alt="Translucent Ghost Projection and Autonomous 3D Printer" width="49%"/>
 </p>
 
-## Highlights in 1.0.0
+## What's New in 1.0.1
+
+- **Copy & Paste Pattern Stamp / Tiling**: hold **`Shift + LMB` drag** (gold selection box) on the core grid — or press **`Ctrl+C`** / click **Copy** — to copy any block module, preview it live under your cursor, **LMB click** to stamp once, or **LMB drag** to tile repetitive modules across a region cleanly (`RMB` or `Esc` exits stamp mode; single-step `Ctrl+Z` undoes the entire paste).
+- **Core Editor QoL**: **Middle-Click (MMB)** block eyedropper, 32-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and a **Mirror Symmetry Brush** (`Off` / `X` / `Z` / `4×`) with live cyan mirrored drag previews.
+- **Layer-by-Layer World Ghost Slicing**: press **`V`** while a world hologram is active to isolate a single horizontal layer with a glowing frame and remaining-block counter; step layers with **`[` / `]`** or **`Alt + Mouse Wheel`**, and automatically advance to the next incomplete layer once the current layer is finished.
+- **In-Hand Reactor Blueprint Actions & Shift Stats Tooltip**: **RMB** a written Reactor Blueprint in hand to toggle its world projection directly, **`Shift + RMB`** in air to load it straight into the JEI simulator (keeping `Shift + RMB` on a Nuclear Reactor Controller for world scanning), and hold **`Shift`** over the item tooltip to view total block count, estimated raw RF/t, and hand shortcuts.
+- **3D Printer Speed & Live `~ETA` Readout**: live `~ETA` inside the 3D Printer progress bar, hover tooltip showing exact build speed (`blk/t`, `blk/s`) and remaining blocks/ETA, plus a matching Speed + `~ETA` line in the optional **Jade** HUD.
+
+## Core Highlights (`1.0.0+`)
 
 - **Real Oritech Translucent Ghost Blocks in World**: builds up to `4,096` blocks project actual translucent Oritech block models in-world (hiding already-placed blocks and highlighting obstructions in red), switching to color wireframes and outer prisms for massive reactors up to `256×256×256`.
 - **Blueprint Drafting Table with Full Inventory**: click **Write Blueprint** in JEI to open a dedicated container screen showing your 36-slot inventory, custom blueprint naming box, world-anchor button, real **Paper** input slot, and **Reactor Blueprint** output slot.
@@ -34,27 +46,31 @@ Install **Just Enough Oritech** on both client and server. At login and datapack
 
 ## Screenshots
 
-| JEI Reactor Simulator | 3D Thermal Heatmap (`T°`) |
+| Copy & Paste + Mirror Symmetry (`1.0.1`) | Layer-by-Layer Ghost Slice (`1.0.1`) |
 | :---: | :---: |
-| ![JEI Reactor Simulator](docs/media/01-jei-simulator.png) | ![3D Thermal Heatmap](docs/media/02-thermal-heatmap-3d.png) |
+| ![Copy & Paste and Symmetry](docs/media/10-editor-copy-paste-symmetry.png) | ![Layer-by-Layer Ghost Slice](docs/media/11-layer-slice-ghost.png) |
 
-| Blueprint Drafting Table | Translucent Oritech Ghosts in World |
+| Printer Speed & ETA + Jade HUD (`1.0.1`) | JEI Reactor Simulator |
 | :---: | :---: |
-| ![Blueprint Drafting Table](docs/media/05-blueprint-drafting-table.png) | ![World Ghost Projection](docs/media/06-world-ghost-projection.png) |
+| ![Printer ETA & Jade HUD](docs/media/12-printer-eta-jade.png) | ![JEI Reactor Simulator](docs/media/01-jei-simulator.png) |
 
-| Auto Layout Designer | Blueprint Library (Presets & Saved) |
+| 3D Thermal Heatmap (`T°`) | Blueprint Drafting Table |
 | :---: | :---: |
-| ![Auto Designer](docs/media/03-auto-designer.png) | ![Blueprint Library](docs/media/04-blueprint-library.png) |
+| ![3D Thermal Heatmap](docs/media/02-thermal-heatmap-3d.png) | ![Blueprint Drafting Table](docs/media/05-blueprint-drafting-table.png) |
 
-| Reactor 3D Printer GUI | 16×16 Printer & Jade HUD (ATM11) |
+| Translucent Oritech Ghosts in World | Auto Layout Designer |
 | :---: | :---: |
-| ![3D Printer GUI](docs/media/07-printer-gui.png) | ![Printer Jade Closeup](docs/media/08-printer-jade-closeup.png) |
+| ![World Ghost Projection](docs/media/06-world-ghost-projection.png) | ![Auto Designer](docs/media/03-auto-designer.png) |
+
+| Blueprint Library (Presets & Saved) | Reactor 3D Printer GUI |
+| :---: | :---: |
+| ![Blueprint Library](docs/media/04-blueprint-library.png) | ![3D Printer GUI](docs/media/07-printer-gui.png) |
 
 ## Controls & Workflow
 
-1. **Open Simulator**: press **`K`** (configurable) or view recipes/uses of the Nuclear Reactor Controller in JEI.
-2. **Design Core**: click or drag `LMB`/`RMB` on the 5×5 grid to batch-place/clear parts, scroll (`Shift + scroll`) to pan large cores, use **`T°`** for 3D thermal analysis, or open **Auto layout** / **Library** (4 verified stable presets + personal saves in `config/just_enough_oritech/blueprints.json`, plus **Scan** or `Shift + RMB` on a built Nuclear Reactor Controller).
-3. **Write a Blueprint**: click **Write Blueprint** to open the **Blueprint Drafting Table**, name your design, optionally lock a world position (**Set in world**, `R` to rotate, `Y` to lock, `N` to cancel), place **Paper** in the left slot, and take the **Reactor Blueprint**.
+1. **Open Simulator**: press **`K`** (configurable), **`Shift + RMB`** a written blueprint in air, or view recipes/uses of the Nuclear Reactor Controller in JEI.
+2. **Design Core**: drag `LMB`/`RMB` to batch-place/clear, **`MMB`** to pick a block, toggle **`Sym` (`Off`/`X`/`Z`/`4×`)** for mirrored brushing, **`Shift + LMB`** drag (or `Ctrl+C`) to copy a block pattern and stamp (`LMB`) or tile (`LMB` drag) it across the core, **`Ctrl+Z` / `Ctrl+Y`** to undo/redo, scroll (`Shift + scroll`) to pan large cores, use **`T°`** for 3D thermal analysis, or open **Auto layout** / **Library**.
+3. **Write & Use Blueprints**: click **Write Blueprint** to craft a **Reactor Blueprint** on **Paper**, hold **`Shift`** on the item for block count & raw RF/t stats, **`RMB`** in hand to toggle its world projection (`V` for layer-by-layer slice mode with `[`/`]` or `Alt + Scroll` and auto-advance, `R` to rotate, `Y` to lock, `N` to cancel).
 4. **Automate with the Reactor 3D Printer**:
    - Crafted from `#c:ingots/steel`, motors, a tier-three machine core, processing unit, and dispenser.
    - Insert your **Reactor Blueprint** (auto-anchors above the **Top** face if unanchored, or uses the embedded world coordinates), adjust **Attach Side**, **Rotation / Flip**, **Offsets** (`±1` / `Shift ±10` / `Ctrl ±50`), **Redstone** (`High` / `Low` / `Always On`), or toggle **Build / Dismantle**.

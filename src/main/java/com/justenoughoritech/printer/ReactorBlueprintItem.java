@@ -1,26 +1,48 @@
 package com.justenoughoritech.printer;
 
 import com.justenoughoritech.network.ServerConfigReader;
+import com.justenoughoritech.sim.ReactorLayout;
+import com.justenoughoritech.sim.ReactorParts;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Rotation;
 
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 public final class ReactorBlueprintItem extends Item {
+    public static volatile BiConsumer<ItemStack, Boolean> clientUseHandler;
+    public static volatile Function<PrinterLayout, Component> clientStatsSupplier;
+
     public ReactorBlueprintItem(Properties properties) {
         super(properties);
+    }
+
+    @Override
+    public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        var stack = player.getItemInHand(hand);
+        var data = stack.get(PrinterContent.BLUEPRINT_DATA.get());
+        if (data == null) return InteractionResult.PASS;
+        if (level.isClientSide()) {
+            var handler = clientUseHandler;
+            if (handler != null) handler.accept(stack, player.isSecondaryUseActive());
+        }
+        return InteractionResult.SUCCESS;
     }
 
     @Override
@@ -95,5 +117,67 @@ public final class ReactorBlueprintItem extends Item {
         }
         lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_hint").withStyle(ChatFormatting.GRAY));
         lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_scan_hint").withStyle(ChatFormatting.DARK_GRAY));
+        if (flags.hasShiftDown()) {
+            var supplier = clientStatsSupplier;
+            Component stats = supplier != null ? supplier.apply(layout) : null;
+            if (stats == null) {
+                stats = Component.translatable("gui.just_enough_oritech.blueprint_stats_blocks", Stats.totalBlocks(layout))
+                        .withStyle(ChatFormatting.GOLD);
+            }
+            lines.accept(stats);
+            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_use_hint").withStyle(ChatFormatting.GRAY));
+        } else {
+            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_shift_hint").withStyle(ChatFormatting.DARK_GRAY));
+        }
+    }
+
+    /** Pure server-safe blueprint statistics helpers (kept nested to avoid initializing {@link Item} in unit tests). */
+    public static final class Stats {
+        private Stats() {}
+
+        public static long totalBlocks(ReactorLayout layout) {
+            if (layout == null) return 0L;
+            long total = 0L;
+            for (int count : layout.blockCounts().values()) total += count;
+            return total;
+        }
+
+        public static long totalBlocks(PrinterLayout layout) {
+            if (layout == null || layout.width() < 1 || layout.length() < 1 || layout.height() < 1) return 0L;
+            long outer = (long) (layout.width() + 2) * (layout.length() + 2) * (layout.height() + 2);
+            long inner = (long) layout.width() * layout.length() * layout.height();
+            long nonEmpty = 0L;
+            for (String cell : layout.cells()) {
+                if (cell != null && !cell.isEmpty()) nonEmpty++;
+            }
+            return (outer - inner) + nonEmpty * layout.height();
+        }
+
+        public static long estimatedRawRf(ReactorLayout layout, int rfPerPulse) {
+            if (layout == null || rfPerPulse <= 0) return 0L;
+            int w = layout.width(), l = layout.length(), h = layout.height();
+            long totalPulsesPerLayer = 0L;
+            for (int z = 0; z < l; z++) {
+                for (int x = 0; x < w; x++) {
+                    var part = layout.get(x, z);
+                    if (part.kind() != ReactorParts.Kind.ROD) continue;
+                    long pulses = part.pulses();
+                    if (x > 0) pulses += neighborPulseBonus(part, layout.get(x - 1, z));
+                    if (x + 1 < w) pulses += neighborPulseBonus(part, layout.get(x + 1, z));
+                    if (z > 0) pulses += neighborPulseBonus(part, layout.get(x, z - 1));
+                    if (z + 1 < l) pulses += neighborPulseBonus(part, layout.get(x, z + 1));
+                    totalPulsesPerLayer += pulses;
+                }
+            }
+            return totalPulsesPerLayer * rfPerPulse * h;
+        }
+
+        private static int neighborPulseBonus(ReactorParts.Part rod, ReactorParts.Part neighbor) {
+            return switch (neighbor.kind()) {
+                case ROD -> neighbor.rodCount();
+                case REFLECTOR -> rod.rodCount();
+                default -> 0;
+            };
+        }
     }
 }

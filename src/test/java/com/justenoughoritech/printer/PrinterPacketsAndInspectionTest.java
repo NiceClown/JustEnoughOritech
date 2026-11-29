@@ -325,4 +325,48 @@ class PrinterPacketsAndInspectionTest {
 
         assertEquals(PrinterControlRequest.MAX_BLOCKS_PER_TICK, PrinterControlRequest.blocksPerTick(10_000_000));
     }
+
+    @Test
+    void printerEtaSecondsHandlesBoundsSmallVanillaMaxAndPartialProgress() {
+        assertEquals(0, PrinterControlRequest.etaSeconds(0, 100));
+        assertEquals(0, PrinterControlRequest.etaSeconds(-5, 100));
+        assertEquals(0, PrinterControlRequest.etaSeconds(10, 0));
+        assertEquals(0, PrinterControlRequest.etaSeconds(10, -1));
+
+        // Small reactor (1 blk/t)
+        assertEquals(1, PrinterControlRequest.etaSeconds(1, 125));
+        assertEquals(1, PrinterControlRequest.etaSeconds(20, 125));
+        assertEquals(2, PrinterControlRequest.etaSeconds(21, 125));
+        assertEquals(7, PrinterControlRequest.etaSeconds(125, 125));
+
+        // Vanilla max 66x66x66 (287,496 blocks -> 80 blk/t -> <= 180s)
+        int vanillaMax = 66 * 66 * 66;
+        int vanillaEta = PrinterControlRequest.etaSeconds(vanillaMax, vanillaMax);
+        assertEquals(180, vanillaEta);
+        assertTrue(vanillaEta <= 180, "Vanilla 66^3 reactor ETA must be <= 180s (3 min)");
+
+        // Partial progress on vanilla max
+        assertEquals(90, PrinterControlRequest.etaSeconds(vanillaMax / 2, vanillaMax));
+        assertEquals(63, PrinterControlRequest.etaSeconds(100_000, vanillaMax));
+        assertEquals(1, PrinterControlRequest.etaSeconds(1, vanillaMax));
+
+        // Large capped rate (512 blk/t)
+        assertEquals(977, PrinterControlRequest.etaSeconds(10_000_000, 10_000_000));
+    }
+
+    @Test
+    void printerFormatEtaFormatsSecondsMinutesAndHours() {
+        assertEquals("0s", PrinterControlRequest.formatEta(-10));
+        assertEquals("0s", PrinterControlRequest.formatEta(0));
+        assertEquals("1s", PrinterControlRequest.formatEta(1));
+        assertEquals("59s", PrinterControlRequest.formatEta(59));
+        assertEquals("1m 00s", PrinterControlRequest.formatEta(60));
+        assertEquals("1m 05s", PrinterControlRequest.formatEta(65));
+        assertEquals("3m 00s", PrinterControlRequest.formatEta(180));
+        assertEquals("59m 59s", PrinterControlRequest.formatEta(3599));
+        assertEquals("1h 00m", PrinterControlRequest.formatEta(3600));
+        assertEquals("1h 01m", PrinterControlRequest.formatEta(3660));
+        assertEquals("2h 05m", PrinterControlRequest.formatEta(7500));
+        assertEquals("2h 05m", PrinterControlRequest.formatEta(7559));
+    }
 }
