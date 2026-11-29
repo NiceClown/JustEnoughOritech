@@ -5,7 +5,17 @@ JEI multiblock reactor planner, live 3D thermal simulator, layer-by-layer world 
 Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
 
 <p align="center">
-  <img src="docs/media/demo-101-intro.gif" alt="Just Enough Oritech 1.0.1 Feature Walkthrough: Symmetry, Copy & Paste, Blueprint Actions, Layer Slicing, Printer ETA & Jade" width="98%"/>
+  <a href="https://youtu.be/lunWiLc-rGM">
+    <img src="docs/media/youtube-poster-101.jpg" alt="Watch Just Enough Oritech 1.0.1 Feature Walkthrough on YouTube" width="90%"/>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/lunWiLc-rGM"><strong>▶ Watch the 1.0.1 Feature Walkthrough on YouTube</strong></a>
+</p>
+
+<p align="center">
+  <img src="docs/media/demo-101-intro.gif" alt="Just Enough Oritech 1.0.1 Feature Walkthrough: Symmetry, Copy & Paste, Blueprint Actions, Layer Slicing, Printer ETA & Jade" width="90%"/>
 </p>
 
 <p align="center">
