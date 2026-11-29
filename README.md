@@ -5,13 +5,13 @@ JEI multiblock reactor planner, live 3D thermal simulator, layer-by-layer world 
 Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
 
 <p align="center">
-  <a href="https://youtu.be/CBSvD4qJ4_U">
+  <a href="https://youtu.be/0PBCaVPYrmg">
     <img src="docs/media/youtube-poster-101.jpg" alt="Watch Just Enough Oritech 1.0.1 Feature Walkthrough on YouTube" width="90%"/>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/CBSvD4qJ4_U"><strong>▶ Watch the 1.0.1 Feature Walkthrough on YouTube</strong></a>
+  <a href="https://youtu.be/0PBCaVPYrmg"><strong>▶ Watch the 1.0.1 Feature Walkthrough on YouTube</strong></a>
 </p>
 
 <p align="center">
