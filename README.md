@@ -94,3 +94,7 @@ Full **English** (`en_us`) and **Russian** (`ru_ru`) interfaces included.
 ## Build from Source
 
 Run `./gradlew build` (`.\gradlew.bat build` on Windows) with Java 25. Output is written to `build/libs/`.
+
+## AI Disclosure & License
+
+Licensed under the [MIT License](LICENSE). For details on where AI tools were used during development, see [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
