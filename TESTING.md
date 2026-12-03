@@ -58,9 +58,6 @@ All 10 reactor config fields synchronized by JEO (plus related pack overrides in
 | **Steel Tag `#c:ingots/steel`** | **Seamless** | `ftb-unification` removes `oritech:biosteel_ingot` from `#c:ingots/steel` and unifies steel to **`ftbmaterials:steel_ingot`**; JEO's `reactor_printer` and Oritech's `reactor_wall` / `reactor_heat_absorber` use `#c:ingots/steel` and accept `ftbmaterials:steel_ingot` out of the box |
 | **Cheaper Motors / Coils** | **Faster progression** | FTB datapack replaces steel with nickel + iron in `oritech:motor` and `oritech:magnetic_coil`, lowering the cost of `reactor_heat_vent` and `just_enough_oritech:reactor_printer` |
 
-> [!TIP]
-> **Power Cables in FTB Evolution 2:** FTB2 lowers standard Oritech `energyPipeTransferRate` from `25,000` to **`10,000 RF/t`** (while buffing `fuelGenerator` `512 → 8,192 RF/t` and `rfToSteamRatio` `2.0 → 4.0`). To extract the full **`75,000 RF/t`** from a single reactor energy port, use Oritech **Superconductors** (`4,194,304 RF/t`) or high-tier cables from other mods in the pack.
-
 ---
 
 ## Side-by-Side Live Comparison GIFs
