@@ -2,7 +2,7 @@
 
 JEI multiblock reactor planner, live 3D thermal simulator, layer-by-layer world hologram guide, and autonomous 3D Printer for **Oritech** (Minecraft **26.1.2** / NeoForge).
 
-Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
+Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes, [TESTING.md](TESTING.md) for Default vs. **FTB Evolution 2** live comparison benchmarks & GIFs, and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
 
 <p align="center">
   <a href="https://youtu.be/0PBCaVPYrmg">
@@ -22,6 +22,12 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
   <img src="docs/media/demo-heatmap-orbit.gif" alt="3D Thermal Heatmap and 360-degree Orbit" width="49%"/>
   <img src="docs/media/demo-printer-build.gif" alt="Translucent Ghost Projection and Autonomous 3D Printer" width="49%"/>
 </p>
+
+## What's New in 1.0.2
+
+- **Automatic 14-Hash Physics Verification Badge**: removed the hardcoded Oritech version allowlist (`exp12`/`exp14`). Any Oritech build matching all 14 reactor `.class` SHA-256 fingerprints, server configs, blocks, fuels, and coolants now automatically displays a green verified version badge (including **`2.0.0-exp16`** and future compatible updates), while still flagging incompatible physics changes automatically.
+- **Cross-Server Auto-Layout Clamp**: running **Auto layout** with **Resize to reach target** enabled after switching from a higher `maxSize` server (`64`) to a stricter modpack server (e.g. **FTB Evolution 2** `14`) now clamps the starting dimensions cleanly instead of returning empty.
+- **Modpack Testing & Comparison GIFs**: see [TESTING.md](TESTING.md) for side-by-side animated comparisons of Default Oritech vs. **FTB Evolution 2 `v1.12.0`** (`441` mods, `Oritech 2.0.0-exp16`).
 
 ## What's New in 1.0.1
 
@@ -46,10 +52,10 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
 ## Supported Environment
 
 - **Minecraft**: `26.1.2`
-- **NeoForge**: `26.1.2.109+` (verified up to `26.1.2.126`)
+- **NeoForge**: `26.1.2.109+` (verified up to `26.1.2.130`)
 - **Java**: `25`
-- **JEI**: `29.53.0.115`
-- **Oritech**: `2.0.0-exp12` & `2.0.0-exp14` (tested in Standalone, **ATM11** with 301 mods, and **FTB Evolution 2** with 437 mods)
+- **JEI**: `29.53.0.115+` (verified up to `29.54.0.123`)
+- **Oritech**: `2.0.0-exp12` – `2.0.0-exp16+` (automatic 14-class SHA-256 physics verification; tested in Standalone, **ATM11** with 301 mods, and **FTB Evolution 2 v1.12.0** with 441 mods — see [TESTING.md](TESTING.md))
 - **Optional**: **Jade** (`26.1.12+`) for in-world 3D Printer HUD details
 
 Install **Just Enough Oritech** on both client and server. At login and datapack reload, the server synchronizes Oritech's active reactor config, fuel recipes, and coolant tags cleanly.

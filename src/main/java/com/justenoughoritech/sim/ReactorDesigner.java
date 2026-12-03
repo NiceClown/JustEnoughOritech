@@ -123,9 +123,19 @@ public final class ReactorDesigner {
                               BooleanSupplier cancelled) {
         BooleanSupplier stop=cancelled==null ? () -> false : cancelled;
         if (size==null || settings==null || parts==null || fuel==null || request==null
-                || settings.maxHeat()<=0 || size.width()>settings.maxSize() || size.length()>settings.maxSize()
-                || size.height()>settings.maxSize() || request.target()<0 || stop.getAsBoolean())
+                || settings.maxSize()<=0 || settings.maxHeat()<=0 || request.target()<0 || stop.getAsBoolean())
             return new Result(null,null);
+        boolean resize=request.allowResize() && request.target()>0;
+        boolean oversized=size.width()>settings.maxSize() || size.length()>settings.maxSize()
+                || size.height()>settings.maxSize();
+        if (oversized && !resize) return new Result(null,null);
+        ReactorLayout effectiveSize=size;
+        if (oversized) {
+            effectiveSize=new ReactorLayout();
+            effectiveSize.resize(Math.min(size.width(),settings.maxSize()),
+                    Math.min(size.length(),settings.maxSize()),settings.maxSize());
+            effectiveSize.setHeight(Math.min(size.height(),settings.maxSize()),settings.maxSize());
+        }
 
         var rods=parts.stream().filter(p -> p.kind()==ReactorParts.Kind.ROD && request.allowedRods().contains(p.id()))
                 .sorted(Comparator.comparingInt(ReactorParts.Part::pulses).reversed()).toList();
@@ -150,19 +160,18 @@ public final class ReactorDesigner {
         long deadline=System.nanoTime()+SEARCH_NANOS;
         var shortlist=new Shortlist(request.target());
         var mainSeen=new HashSet<LayoutKey>();
-        boolean resize=request.allowResize() && request.target()>0;
         Design best=null, danger=null;
-        if (!(resize && !balanced(size))) {
+        if (!(resize && !balanced(effectiveSize))) {
             var fixedBudget=new Budget(FIXED_BUDGET,deadline,stop);
             var fixed=new Search(settings,fuel,coolant,request,fixedBudget,false,false,shortlist,mainSeen);
-            searchStable(size,rods,coolers,pipe,reflector,fixed);
+            searchStable(effectiveSize,rods,coolers,pipe,reflector,fixed);
             best=fixed.best;
             danger=fixed.danger;
         }
-        if (resize && (!balanced(size) || best==null || best.exportRate()<request.target())) {
+        if (resize && (!balanced(effectiveSize) || best==null || best.exportRate()<request.target())) {
             int limit=growthLimit(settings.maxSize());
             var growthBudget=new Budget(GROWTH_BUDGET,deadline,stop);
-            var footprints=footprints(settings,rods.getFirst(),request.target(),size);
+            var footprints=footprints(settings,rods.getFirst(),request.target(),effectiveSize);
             int total=footprints.size();
             for (int i=0;i<total;i++) {
                 if (growthBudget.exhausted()) break;

@@ -118,6 +118,14 @@ class ReactorDesignerDeepTest {
         assertNotNull(ReactorDesigner.find(box(4, 4, 4), smallCap, validParts, FUEL, ItemStack.EMPTY, validReq).safe(),
                 "layout with dimensions exactly equal to maxSize must be accepted");
 
+        // Oversized layout with allowResize=true (e.g. switching from Default to FTB2 maxSize=14) clamps and succeeds
+        var ftbCap = new ReactorConfig(14, 38, 16, 4, 100, 4000, 400, 75_000, false, 2400);
+        var resizeReq = new ReactorDesigner.Request(10_000, ReactorDesigner.Risk.NORMAL, ALL_RODS, true);
+        var clamped = ReactorDesigner.find(box(20, 20, 15), ftbCap, validParts, FUEL, ItemStack.EMPTY, resizeReq).safe();
+        assertNotNull(clamped, "allowResize=true should clamp an oversized starting layout to server maxSize");
+        assertTrue(clamped.layout().width() <= 14 && clamped.layout().length() <= 14 && clamped.layout().height() <= 14,
+                "resized layout must respect server maxSize=14");
+
         // Negative target & empty allowed rods
         var negReq = new ReactorDesigner.Request(-1, ReactorDesigner.Risk.NORMAL, ALL_RODS, false);
         assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, ItemStack.EMPTY, negReq).safe());

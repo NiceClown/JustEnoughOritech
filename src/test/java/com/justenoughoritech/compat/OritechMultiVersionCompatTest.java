@@ -271,13 +271,17 @@ class OritechMultiVersionCompatTest {
         assertEquals(4000, ClientRuntimeConfig.config().maxHeat());
         assertEquals(75_000, ClientRuntimeConfig.config().maxEnergyOutputPerPort());
 
-        // Future compatible Oritech build (same physics fingerprint, newer version string -> UNVERIFIED)
-        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp15", true,
+        // Newer compatible Oritech builds (exact 14/14 SHA-256 physics fingerprint match -> VERIFIED automatically)
+        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp16", true,
                 64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400, fuel, coolant, ""));
-        assertEquals(ClientRuntimeConfig.Compatibility.UNVERIFIED, ClientRuntimeConfig.compatibility());
+        assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
+
+        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp17", true,
+                64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400, fuel, coolant, ""));
+        assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
 
         // Future incompatible Oritech build (physics fingerprint changed -> INCOMPATIBLE)
-        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp15", false,
+        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp17", false,
                 64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400, fuel, coolant,
                 "gui.just_enough_oritech.physics_changed"));
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());

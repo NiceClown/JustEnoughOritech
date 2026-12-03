@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 — Automatic 14-Hash Oritech Verification & FTB Evolution 2 (`exp16`) Polish
+
+Just Enough Oritech by **NiceClown**.
+
+Version **1.0.2** replaces the hardcoded Oritech version-string badge check with automatic cryptographic verification against all 14 reactor physics class SHA-256 hashes, adds full verification for **Oritech `2.0.0-exp16`** and **FTB Evolution 2 `v1.12.0`** (441 mods), and fixes a cross-server Auto-Layout resize edge case.
+
+- **Automatic 14-class SHA-256 compatibility badge (`ClientRuntimeConfig`, `SimulatorWidget`)**: removed the hardcoded `VERIFIED_VERSIONS` string allowlist (`exp12`/`exp14`) and redundant `UNVERIFIED` alert state. Any Oritech build whose server snapshot passes all **14/14** `PhysicsCompatibility` reactor `.class` SHA-256 fingerprints, all 10 config parameters, required blocks, fuel recipes, and coolant tags now automatically displays a green verified version badge (e.g. `2.0.0-exp16` and future compatible `exp17+` builds) while immediately blocking simulation (`INCOMPATIBLE`) if reactor bytecode ever changes.
+- **Auto-Layout oversized-start clamp (`ReactorDesigner`)**: when switching from a larger-limit server (e.g. default `maxSize = 64`) to a smaller-limit modpack server (e.g. **FTB Evolution 2** `maxSize = 14`), running Auto-Layout with **Resize to reach target** enabled now clamps the oversized starting dimensions to the active server's `maxSize` instead of returning empty (strict rejection is preserved when resize is disabled).
+- **Performance & Modpack Comparison Docs ([`TESTING.md`](TESTING.md))**: added full Default Oritech vs. **FTB Evolution 2 `v1.12.0`** (`Oritech 2.0.0-exp16`, NeoForge `26.1.2.130`, 441 mods) verification benchmarks and 5 synchronized side-by-side comparison GIFs confirming exact 1:1 live RF/t and heat parity (`1,024 == 1,024 RF/t` Default, `304 == 304 RF/t` FTB2, 0 JEO log errors).
+
 ## 1.0.1 — Layer Slice Ghosts, In-Hand Blueprints, Editor QoL & Printer ETA
 
 Just Enough Oritech by **NiceClown**.

@@ -71,7 +71,6 @@
   "key.just_enough_oritech.rotate_projection": "Rotate reactor ghost projection",
   "key.categories.just_enough_oritech.main": "Just Enough Oritech",
   "gui.just_enough_oritech.waiting": "Waiting for server settings",
-  "gui.just_enough_oritech.unverified": "Unverified Oritech",
   "gui.just_enough_oritech.incompatible": "Simulation unavailable: %s",
   "gui.just_enough_oritech.install": "Install Oritech %s",
   "gui.just_enough_oritech.interior": "Core %s × %s",

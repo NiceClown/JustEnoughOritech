@@ -66,7 +66,7 @@ class ClientComponentsTest {
     void clientRuntimeConfigHandlesAllCompatibilityStatesAndFieldMapping() {
         assertEquals(ClientRuntimeConfig.Compatibility.WAITING, ClientRuntimeConfig.compatibility());
         assertEquals(ReactorConfig.DEFAULT, ClientRuntimeConfig.config());
-        assertEquals("2.0.0-exp14", ClientRuntimeConfig.latestCompatible());
+        assertEquals("2.0.0-exp16", ClientRuntimeConfig.latestCompatible());
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
         // accept(null) must be ignored without wiping existing snapshot.
@@ -95,18 +95,20 @@ class ClientComponentsTest {
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
         assertEquals(14, ClientRuntimeConfig.config().maxSize());
 
-        // Unknown compatible version is UNVERIFIED, not INCOMPATIBLE.
-        ClientRuntimeConfig.accept(payload("2.0.0-exp15", true, 64, 2000, ""));
-        assertEquals(ClientRuntimeConfig.Compatibility.UNVERIFIED, ClientRuntimeConfig.compatibility());
+        // Any server snapshot that passes all 14 SHA-256 physics fingerprints + config/blocks/recipes is VERIFIED.
+        ClientRuntimeConfig.accept(payload("2.0.0-exp16", true, 64, 2000, ""));
+        assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
+        ClientRuntimeConfig.accept(payload("2.0.0-exp17", true, 64, 2000, ""));
+        assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
 
-        // Runtime failure overrides version compatibility and exposes runtimeIssue.
+        // Runtime failure overrides compatibility and exposes runtimeIssue.
         ClientRuntimeConfig.setRuntimeCheck(false, "gui.just_enough_oritech.missing_blocks");
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());
         assertEquals("gui.just_enough_oritech.missing_blocks", ClientRuntimeConfig.runtimeIssue());
 
-        // Explicit runtime check true restores UNVERIFIED / VERIFIED.
+        // Explicit runtime check true restores VERIFIED.
         ClientRuntimeConfig.setRuntimeCheck(true, null);
-        assertEquals(ClientRuntimeConfig.Compatibility.UNVERIFIED, ClientRuntimeConfig.compatibility());
+        assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
         // Server-side incompatible payload falls back to ReactorConfig.DEFAULT and surfaces issue.

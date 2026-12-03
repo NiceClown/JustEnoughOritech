@@ -71,7 +71,6 @@
   "key.just_enough_oritech.rotate_projection": "Повернуть проекцию реактора",
   "key.categories.just_enough_oritech.main": "Just Enough Oritech",
   "gui.just_enough_oritech.waiting": "Ожидание настроек сервера",
-  "gui.just_enough_oritech.unverified": "Непроверенный Oritech",
   "gui.just_enough_oritech.incompatible": "Симуляция недоступна: %s",
   "gui.just_enough_oritech.install": "Установите Oritech %s",
   "gui.just_enough_oritech.interior": "Ядро %s x %s",

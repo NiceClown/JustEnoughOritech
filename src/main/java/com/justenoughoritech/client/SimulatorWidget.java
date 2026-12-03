@@ -314,7 +314,6 @@ public final class SimulatorWidget implements IRecipeWidget {
         Component status = switch (compatibility) {
             case WAITING -> tr("waiting");
             case VERIFIED -> Component.literal(snapshot.oritechVersion());
-            case UNVERIFIED -> Component.empty().append(tr("unverified")).append(" ").append(snapshot.oritechVersion());
             case INCOMPATIBLE -> tr("incompatible", issueText(ClientRuntimeConfig.runtimeIssue()));
         };
         text(g, 252, 4, 162, status,

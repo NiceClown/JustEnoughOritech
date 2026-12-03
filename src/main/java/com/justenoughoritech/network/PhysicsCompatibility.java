@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Map;
 
-/** Fingerprints the reactor classes shared by Oritech 2.0.0-exp12 and 2.0.0-exp14 (heat, pulses and resource timing). */
+/** Fingerprints the 14 Oritech reactor classes (heat, pulses and resource timing) shared by verified 2.0.0 builds (exp12–exp16+). */
 public final class PhysicsCompatibility {
     static final String CONTROLLER_CLASS = "rearth.oritech.block.entity.reactor.NuclearReactorControllerBlockEntity";
     private static final Map<String,String> EXP12=Map.ofEntries(
