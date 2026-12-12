@@ -1,5 +1,7 @@
 package com.justenoughoritech.sim;
 
+import com.justenoughoritech.printer.BuildableLayout;
+import com.justenoughoritech.printer.PrinterLayout;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Mirror;
@@ -10,7 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 
-public final class ReactorLayout {
+public final class ReactorLayout implements BuildableLayout {
     private int width = 3;
     private int length = 3;
     private int height = 3;
@@ -87,7 +89,24 @@ public final class ReactorLayout {
     public static final String COOLANT_PORT = "oritech:reactor_coolant_absorber_port";
     public static final String ENERGY_PORT = "oritech:reactor_energy_port";
 
-    public record Placement(int x, int y, int z, String blockId) {}
+    public record Placement(int x, int y, int z, String blockId, Map<String, String> properties) {
+        public Placement(int x, int y, int z, String blockId) {
+            this(x, y, z, blockId, Map.of());
+        }
+
+        public Placement {
+            properties = properties == null || properties.isEmpty() ? Map.of() : Map.copyOf(properties);
+        }
+    }
+
+    @Override public String kind() { return PrinterLayout.REACTOR; }
+    @Override public int outerWidth(Rotation rotation) { return buildWidth(rotation) + 2; }
+    @Override public int outerHeight() { return height + 2; }
+    @Override public int outerLength(Rotation rotation) { return buildLength(rotation) + 2; }
+    @Override public List<Placement> previewPlacements(Rotation rotation, Mirror mirror) {
+        return shellPlacements(rotation, mirror);
+    }
+    @Override public PrinterLayout toPrinterLayout() { return PrinterLayout.from(this); }
 
     public record Orientation(Rotation rotation, Mirror mirror) {
         public Orientation {

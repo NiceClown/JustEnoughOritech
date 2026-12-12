@@ -55,6 +55,7 @@ public final class JEOJadePlugin implements IWailaPlugin {
                 return;
             }
             data.putBoolean("hasJob", true);
+            data.putBoolean("accel", layout.isAccelerator());
             data.putString("name", printer.blueprintName());
             data.putInt("w", layout.width());
             data.putInt("l", layout.length());
@@ -91,11 +92,13 @@ public final class JEOJadePlugin implements IWailaPlugin {
             }
             String name = data.getStringOr("name", "");
             int w = data.getIntOr("w", 0), l = data.getIntOr("l", 0), h = data.getIntOr("h", 0);
-            Component size = Component.literal(w + "×" + l + "×" + h).withStyle(ChatFormatting.AQUA);
+            boolean accel = data.getBooleanOr("accel", false);
+            Component size = Component.literal(accel ? (w + "×" + l) : (w + "×" + l + "×" + h)).withStyle(ChatFormatting.AQUA);
             if (!name.isBlank()) {
                 tooltip.add(Component.literal(name + " ").withStyle(ChatFormatting.GOLD).append(size));
             } else {
-                tooltip.add(Component.translatable("gui.just_enough_oritech.jade.core", w, l, h).withStyle(ChatFormatting.AQUA));
+                tooltip.add(Component.translatable(accel ? "gui.just_enough_oritech.jade.accel" : "gui.just_enough_oritech.jade.core",
+                        w, l, h).withStyle(ChatFormatting.AQUA));
             }
 
             int modeOrd = Math.clamp(data.getIntOr("mode", 0), 0, PrinterControlRequest.OperationMode.values().length - 1);

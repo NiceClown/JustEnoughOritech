@@ -196,6 +196,7 @@ class PrinterLayoutTest {
                 {1, 1, 0, 1}, {1, 1, 257, 1}, {1, 1, 1, 0}, {1, 1, 1, 4}
         }) {
             var b = buf();
+            b.writeUtf(PrinterLayout.REACTOR, 32);
             b.writeVarInt(bad[0]);
             b.writeVarInt(bad[1]);
             b.writeVarInt(bad[2]);
@@ -207,9 +208,10 @@ class PrinterLayoutTest {
                     "expected rejection for " + java.util.Arrays.toString(bad));
         }
 
-        // Invalid palette size: 0 and 33
-        for (int badPalette : new int[]{0, 33}) {
+        // Invalid palette size: 0 and 129
+        for (int badPalette : new int[]{0, 129}) {
             var b = buf();
+            b.writeUtf(PrinterLayout.REACTOR, 32);
             b.writeVarInt(1); b.writeVarInt(1); b.writeVarInt(1); b.writeVarInt(1);
             b.writeVarInt(badPalette);
             assertThrows(IllegalArgumentException.class, () -> PrinterLayout.decode(b));
@@ -217,6 +219,7 @@ class PrinterLayoutTest {
 
         // Out-of-bounds cell palette index
         var badIndex = buf();
+        badIndex.writeUtf(PrinterLayout.REACTOR, 32);
         badIndex.writeVarInt(1); badIndex.writeVarInt(1); badIndex.writeVarInt(1); badIndex.writeVarInt(1);
         badIndex.writeVarInt(1);
         badIndex.writeUtf("", 128);
@@ -253,18 +256,18 @@ class PrinterLayoutTest {
         nullCell.add(null);
         assertThrows(IllegalArgumentException.class,
                 () -> new PrinterLayout(1, 1, 1, 1, nullCell).encode(buf()));
-        // Palette size 32 (exact upper limit) round-trips cleanly; 33 is rejected.
+        // Palette size 128 (exact upper limit) round-trips cleanly; 129 is rejected.
         var maxPalette = new ArrayList<String>();
-        for (int i = 0; i < 32; i++) maxPalette.add("mod:part_" + i);
-        var plan32 = new PrinterLayout(32, 1, 1, 1, maxPalette);
-        var b32 = buf();
-        plan32.encode(b32);
-        assertEquals(plan32, PrinterLayout.decode(b32));
-        assertEquals(0, b32.readableBytes());
+        for (int i = 0; i < 128; i++) maxPalette.add("mod:part_" + i);
+        var plan128 = new PrinterLayout(128, 1, 1, 1, maxPalette);
+        var b128 = buf();
+        plan128.encode(b128);
+        assertEquals(plan128, PrinterLayout.decode(b128));
+        assertEquals(0, b128.readableBytes());
 
         var tooManyParts = new ArrayList<String>(maxPalette);
-        tooManyParts.add("mod:part_32");
+        tooManyParts.add("mod:part_128");
         assertThrows(IllegalArgumentException.class,
-                () -> new PrinterLayout(33, 1, 1, 1, tooManyParts).encode(buf()));
+                () -> new PrinterLayout(129, 1, 1, 1, tooManyParts).encode(buf()));
     }
 }

@@ -89,7 +89,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
     private UUID owner;
     private PrinterLayout blueprint;
     private BlueprintData loadedBlueprintData;
-    private ReactorLayout layout;
+    private BuildableLayout layout;
     private Rotation rotation = Rotation.NONE;
     private Mirror mirror = Mirror.NONE;
     private Direction attachFace = Direction.UP;
@@ -135,7 +135,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         return owner == null || (player != null && owner.equals(player.getUUID()));
     }
 
-    public ReactorLayout layout() { return layout; }
+    public BuildableLayout layout() { return layout; }
     public Rotation rotation() { return rotation; }
     public Mirror mirror() { return mirror; }
     public Direction attachFace() { return attachFace; }
@@ -144,7 +144,14 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
     public BlockPos anchor() { return origin == null ? null : origin.offset(dx, dy, dz); }
     public PrinterReport report() { return report; }
     public Direction controllerFacing() {
-        return layout == null ? Direction.WEST : layout.controllerFacing(rotation, mirror);
+        if (layout instanceof ReactorLayout rl) return rl.controllerFacing(rotation, mirror);
+        for (var p : placements) {
+            if (com.justenoughoritech.accel.AcceleratorParts.CONTROLLER_BLOCK.equals(p.blockId())) {
+                return com.justenoughoritech.accel.AcceleratorOrientationSolver.parseDirection(
+                        p.properties().get("facing"), Direction.NORTH);
+            }
+        }
+        return Direction.NORTH;
     }
 
     public void setReport(PrinterReport update) {
@@ -190,7 +197,12 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
 
     private void loadBlueprintData(ServerLevel server, Player actor, BlueprintData data) {
         var settings = ServerConfigReader.read(server.getServer());
-        var checked = settings.compatible() ? data.layout().resolve(settings.maxSize()) : null;
+        BuildableLayout checked;
+        if (data.layout().isAccelerator()) {
+            checked = settings.acceleratorCompatible() ? data.layout().resolveAccelerator() : null;
+        } else {
+            checked = settings.compatible() ? data.layout().resolve(settings.maxSize()) : null;
+        }
         if (checked == null) {
             clearJob();
             return;
@@ -209,7 +221,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         sync();
     }
 
-    private void applyDefaultPlacement(ServerLevel server, ReactorLayout checked, BlueprintData data) {
+    private void applyDefaultPlacement(ServerLevel server, BuildableLayout checked, BlueprintData data) {
         if (data.anchor().isPresent()) {
             var worldAnchor = data.anchor().get();
             if (worldAnchor.dimension().equals(server.dimension().identifier())
@@ -304,7 +316,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         };
     }
 
-    private boolean withinBuildDistance(BlockPos target, ReactorLayout shape) {
+    private boolean withinBuildDistance(BlockPos target, BuildableLayout shape) {
         if (target == null || shape == null) return false;
         int maxDim = Math.max(shape.width(), Math.max(shape.length(), shape.height()));
         double limit = Math.clamp(MIN_BUILD_DISTANCE + maxDim, MIN_BUILD_DISTANCE, 512);
@@ -381,9 +393,9 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         return true;
     }
 
-    private boolean fits(ServerLevel level, BlockPos target, ReactorLayout shape, Rotation rotation) {
+    private boolean fits(ServerLevel level, BlockPos target, BuildableLayout shape, Rotation rotation) {
         if (shape == null || target == null || !level.isInWorldBounds(target)) return false;
-        var far = target.offset(shape.buildWidth(rotation) + 1, shape.height() + 1, shape.buildLength(rotation) + 1);
+        var far = target.offset(shape.outerWidth(rotation) - 1, shape.outerHeight() - 1, shape.outerLength(rotation) - 1);
         var area = level.getWorldBorder();
         return level.isInWorldBounds(far) && area.isWithinBounds(target) && area.isWithinBounds(far);
     }
@@ -482,18 +494,24 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             return null;
         }
         var build = BuiltInRegistries.BLOCK.getValue(blockId);
-        if (server.getBlockState(where).is(build)) {
+        BlockState current = server.getBlockState(where);
+        BlockState next = oriented(build, plan);
+        if (current.is(build)) {
+            if (!PlacementStates.matchesWorldState(current, build, plan)) {
+                server.setBlock(where, next, Block.UPDATE_ALL);
+                if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
+            }
             advanceCursor();
             state = PRINTING;
             return null;
         }
-        BlockState next = oriented(build.defaultBlockState(), plan);
         if (!server.isEmptyBlock(where) || !server.isUnobstructed(next, where, CollisionContext.empty())) {
             state = OBSTRUCTED;
             return null;
         }
         if (creative) {
             if (place(server, actor, where, next)) {
+                if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
                 advanceCursor();
                 return next;
             }
@@ -517,6 +535,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
                 state = OBSTRUCTED;
                 return null;
             }
+            if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
             transaction.commit();
             if (slot >= 0) onlineOwner.getInventory().removeItem(slot, 1);
             advanceCursor();
@@ -550,6 +569,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         }
         if (creative) {
             if (server.removeBlock(where, false)) {
+                if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
                 advanceCursor();
                 return 1;
             }
@@ -572,6 +592,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
                 state = OBSTRUCTED;
                 return -1;
             }
+            if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
             transaction.commit();
             if (canGivePlayer) onlineOwner.getInventory().add(new ItemStack(drop));
             advanceCursor();
@@ -605,14 +626,8 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         return true;
     }
 
-    private BlockState oriented(BlockState state, ReactorLayout.Placement block) {
-        var facing = ReactorLayout.wallFacing(block, layout.buildWidth(rotation));
-        if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
-            return state.setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
-        if (state.hasProperty(BlockStateProperties.FACING)
-                && (block.blockId().equals(ReactorLayout.CONTROLLER) || block.blockId().equals(ReactorLayout.ENERGY_PORT)))
-            return state.setValue(BlockStateProperties.FACING, facing);
-        return state;
+    private BlockState oriented(Block block, ReactorLayout.Placement plan) {
+        return PlacementStates.resolveState(block, plan, layout.buildWidth(rotation), !layout.isAccelerator());
     }
 
     private boolean extractAdjacent(ServerLevel level, Item item, Transaction transaction) {
@@ -778,7 +793,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         operationMode = parseEnum(PrinterControlRequest.OperationMode.class,
                 input.getStringOr("operation_mode", PrinterControlRequest.OperationMode.BUILD.name()),
                 PrinterControlRequest.OperationMode.BUILD);
-        layout = blueprint == null || origin == null ? null : blueprint.resolve(PrinterLayout.LIMIT);
+        layout = blueprint == null || origin == null ? null : blueprint.resolveBuildable(PrinterLayout.LIMIT);
         placements = layout == null ? List.of() : layout.placements(rotation, mirror);
         cursor = Math.clamp(input.getIntOr("progress", 0), 0, placements.size());
         state = layout == null ? IDLE : cursor == placements.size() ? COMPLETE : WAITING;

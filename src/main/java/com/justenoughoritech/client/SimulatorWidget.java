@@ -308,16 +308,21 @@ public final class SimulatorWidget implements IRecipeWidget {
         OritechTheme.subPanel(g, 107, 28, 155, 200);
         OritechTheme.subPanel(g, 265, 28, 151, 200);
 
-        text(g, 6, 4, 240, Component.translatable("jei.just_enough_oritech.reactor.title"), OritechTheme.TEXT_LIGHT);
+        text(g, 6, 4, 152, Component.translatable("jei.just_enough_oritech.reactor.title"), OritechTheme.TEXT_LIGHT);
         var snapshot = ClientRuntimeConfig.snapshot();
         var compatibility = ClientRuntimeConfig.compatibility();
         Component status = switch (compatibility) {
             case WAITING -> tr("waiting");
             case VERIFIED -> Component.literal(snapshot.oritechVersion());
+            case UNVERIFIED -> tr("unverified_badge", snapshot.oritechVersion());
             case INCOMPATIBLE -> tr("incompatible", issueText(ClientRuntimeConfig.runtimeIssue()));
         };
-        text(g, 252, 4, 162, status,
-                compatibility == ClientRuntimeConfig.Compatibility.VERIFIED ? OritechTheme.STATUS_OK : OritechTheme.STATUS_ALERT);
+        int statusColor = switch (compatibility) {
+            case VERIFIED -> OritechTheme.STATUS_OK;
+            case UNVERIFIED -> OritechTheme.STATUS_WARN;
+            default -> OritechTheme.STATUS_ALERT;
+        };
+        text(g, 240, 4, 174, status, statusColor);
         drawHeatLegend(g);
 
         text(g, GX, 31, 60, tr("interior", WB.layout.width(), WB.layout.length()), OritechTheme.TEXT_DARK);
@@ -745,6 +750,8 @@ public final class SimulatorWidget implements IRecipeWidget {
 
     private List<Control> buttons() {
         var controls = new ArrayList<Control>();
+        controls.add(new Control(162, 3, 74, 12, tr("switch_to_accel"), tr("control.switch_to_accel"), true,
+                OritechTheme.ButtonStyle.ORANGE, com.justenoughoritech.compat.jei.JEIPlugin::openAcceleratorSimulator));
         Component symLabel = switch (WB.symmetry) {
             case OFF -> tr("symmetry.off");
             case X -> tr("symmetry.x");
@@ -986,6 +993,11 @@ public final class SimulatorWidget implements IRecipeWidget {
             if (!button.at(x, y)) continue;
             tooltip.add(button.tooltip());
             if (button.variableStep()) tooltip.add(tr("control.step"));
+            return;
+        }
+        if (x >= 240 && x < 416 && y >= 2 && y < 14
+                && ClientRuntimeConfig.compatibility() == ClientRuntimeConfig.Compatibility.UNVERIFIED) {
+            tooltip.add(tr("unverified_tooltip", ClientRuntimeConfig.latestCompatible()).copy().withStyle(ChatFormatting.YELLOW));
             return;
         }
         if (inPartSlot(x, y)) {

@@ -24,9 +24,11 @@ final class BlueprintLibraryScreen extends Screen {
                            int sourceIndex) {}
 
     private static final Workbench WB = Workbench.INSTANCE;
+    private static final AcceleratorWorkbench AWB = AcceleratorWorkbench.INSTANCE;
     private static final int PANEL_W = 340, PANEL_H = 226, ROWS = 7, ROW_H = 14;
 
     private final Screen parent;
+    private final boolean acceleratorMode;
     private final TextViewport text = new TextViewport();
     private Tab tab = Tab.PRESETS;
     private int left, top, selected = -1, offset;
@@ -36,8 +38,13 @@ final class BlueprintLibraryScreen extends Screen {
     private boolean statusError;
 
     BlueprintLibraryScreen(Screen parent) {
+        this(parent, false);
+    }
+
+    BlueprintLibraryScreen(Screen parent, boolean acceleratorMode) {
         super(tr("library_title"));
         this.parent = parent;
+        this.acceleratorMode = acceleratorMode;
     }
 
     @Override
@@ -55,8 +62,12 @@ final class BlueprintLibraryScreen extends Screen {
 
         nameBox = addRenderableWidget(new EditBox(font, left + 8, top + 168, 224, 16, tr("library.name")));
         nameBox.setMaxLength(BlueprintData.MAX_NAME_LENGTH);
-        nameBox.setValue(WB.blueprintName);
-        nameBox.setResponder(v -> WB.blueprintName = BlueprintData.sanitizeName(v));
+        nameBox.setValue(acceleratorMode ? AWB.blueprintName : WB.blueprintName);
+        nameBox.setResponder(v -> {
+            String clean = BlueprintData.sanitizeName(v);
+            if (acceleratorMode) AWB.blueprintName = clean;
+            else WB.blueprintName = clean;
+        });
 
         saveBtn = addRenderableWidget(new OritechButton(left + 236, top + 168, 96, 16, tr("library.save"),
                 OritechTheme.ButtonStyle.ORANGE, tr("library.save_tip"), b -> saveCurrent()));
@@ -85,23 +96,28 @@ final class BlueprintLibraryScreen extends Screen {
         int maxSize = Math.min(PrinterLayout.LIMIT, ClientRuntimeConfig.config().maxSize());
         switch (tab) {
             case PRESETS -> {
-                var presets = BlueprintLibrary.presets(maxSize);
+                var presets = acceleratorMode
+                        ? BlueprintLibrary.acceleratorPresets(ClientRuntimeConfig.acceleratorConfig())
+                        : BlueprintLibrary.presets(maxSize);
                 for (int i = 0; i < presets.size(); i++) {
                     var p = presets.get(i);
-                    list.add(new ItemRow(p.name(),
-                            p.layout().width() + "x" + p.layout().length() + "x" + p.layout().height()
-                                    + " (" + p.layout().ports() + "P)",
-                            p.layout(), null, i));
+                    String sub = p.layout().isAccelerator()
+                            ? (p.layout().width() + "x" + p.layout().length() + " Accel")
+                            : (p.layout().width() + "x" + p.layout().length() + "x" + p.layout().height()
+                            + " (" + p.layout().ports() + "P)");
+                    list.add(new ItemRow(p.name(), sub, p.layout(), null, i));
                 }
             }
             case SAVED -> {
                 var saved = BlueprintLibrary.INSTANCE.saved();
                 for (int i = 0; i < saved.size(); i++) {
                     var s = saved.get(i);
-                    list.add(new ItemRow(s.name(),
-                            s.layout().width() + "x" + s.layout().length() + "x" + s.layout().height()
-                                    + " (" + s.layout().ports() + "P)",
-                            s.layout(), null, i));
+                    if (s.layout().isAccelerator() != acceleratorMode) continue;
+                    String sub = s.layout().isAccelerator()
+                            ? (s.layout().width() + "x" + s.layout().length() + " Accel")
+                            : (s.layout().width() + "x" + s.layout().length() + "x" + s.layout().height()
+                            + " (" + s.layout().ports() + "P)");
+                    list.add(new ItemRow(s.name(), sub, s.layout(), null, i));
                 }
             }
             case INVENTORY -> {
@@ -111,16 +127,20 @@ final class BlueprintLibraryScreen extends Screen {
                     for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
                         ItemStack st = inv.getItem(i);
                         var data = st.is(PrinterContent.BLUEPRINT.get()) ? st.get(PrinterContent.BLUEPRINT_DATA.get()) : null;
-                        if (data == null) continue;
+                        if (data == null || data.layout().isAccelerator() != acceleratorMode) continue;
                         String title = data.name().isBlank() ? tr("blueprint_unnamed").getString() : data.name();
-                        String sub = data.layout().width() + "x" + data.layout().length() + "x" + data.layout().height();
+                        String sub = data.layout().isAccelerator()
+                                ? (data.layout().width() + "x" + data.layout().length())
+                                : (data.layout().width() + "x" + data.layout().length() + "x" + data.layout().height());
                         list.add(new ItemRow(title, sub, data.layout(), data.anchor().orElse(null), i));
                     }
                     ItemStack off = inv.getItem(Inventory.SLOT_OFFHAND);
                     var offData = off.is(PrinterContent.BLUEPRINT.get()) ? off.get(PrinterContent.BLUEPRINT_DATA.get()) : null;
-                    if (offData != null) {
+                    if (offData != null && offData.layout().isAccelerator() == acceleratorMode) {
                         String title = offData.name().isBlank() ? tr("blueprint_unnamed").getString() : offData.name();
-                        String sub = offData.layout().width() + "x" + offData.layout().length() + "x" + offData.layout().height();
+                        String sub = offData.layout().isAccelerator()
+                                ? (offData.layout().width() + "x" + offData.layout().length())
+                                : (offData.layout().width() + "x" + offData.layout().length() + "x" + offData.layout().height());
                         list.add(new ItemRow(title, sub, offData.layout(), offData.anchor().orElse(null), Inventory.SLOT_OFFHAND));
                     }
                 }
@@ -130,6 +150,31 @@ final class BlueprintLibraryScreen extends Screen {
     }
 
     private void saveCurrent() {
+        if (acceleratorMode) {
+            if (!AWB.layout.validationErrors().isEmpty()) {
+                status = Component.translatable(AWB.layout.validationErrors().getFirst());
+                statusError = true;
+                return;
+            }
+            String raw = nameBox == null ? AWB.blueprintName : nameBox.getValue();
+            if (raw == null || raw.isBlank()) {
+                raw = "Accel " + AWB.layout.width() + "x" + AWB.layout.length();
+                if (nameBox != null) nameBox.setValue(raw);
+            }
+            if (BlueprintLibrary.INSTANCE.add(raw, PrinterLayout.from(AWB.layout))) {
+                AWB.blueprintName = BlueprintData.sanitizeName(raw);
+                status = tr("library.saved_msg", AWB.blueprintName);
+                statusError = false;
+                tab = Tab.SAVED;
+                offset = 0;
+                selected = Math.max(0, rows().size() - 1);
+            } else {
+                status = tr("library.save_failed");
+                statusError = true;
+            }
+            updateButtonStates();
+            return;
+        }
         int limit = Math.min(PrinterLayout.LIMIT, ClientRuntimeConfig.config().maxSize());
         if (!WB.layout.validationErrors(limit).isEmpty()) {
             status = tr(WB.layout.validationErrors(limit).getFirst());
@@ -147,7 +192,7 @@ final class BlueprintLibraryScreen extends Screen {
             statusError = false;
             tab = Tab.SAVED;
             offset = 0;
-            selected = BlueprintLibrary.INSTANCE.saved().size() - 1;
+            selected = Math.max(0, rows().size() - 1);
         } else {
             status = tr("library.save_failed");
             statusError = true;
@@ -159,6 +204,20 @@ final class BlueprintLibraryScreen extends Screen {
         var list = rows();
         if (selected < 0 || selected >= list.size()) return;
         var row = list.get(selected);
+        if (row.layout().isAccelerator()) {
+            var resolved = row.layout().resolveAcceleratorDraft();
+            if (resolved == null) {
+                status = tr("printer_invalid");
+                statusError = true;
+                return;
+            }
+            AWB.loadBlueprint(row.title(), resolved);
+            if (nameBox != null) nameBox.setValue(AWB.blueprintName);
+            status = tr("library.loaded_msg", AWB.blueprintName.isBlank() ? row.title() : AWB.blueprintName);
+            statusError = false;
+            onClose();
+            return;
+        }
         int limit = Math.min(PrinterLayout.LIMIT, ClientRuntimeConfig.config().maxSize());
         var resolved = row.layout().resolve(limit);
         if (resolved == null) {

@@ -1,6 +1,6 @@
 # Just Enough Oritech
 
-JEI multiblock reactor planner, live 3D thermal simulator, layer-by-layer world hologram guide, and autonomous 3D Printer for **Oritech** (Minecraft **26.1.2** / NeoForge).
+JEI multiblock planner, live 3D simulator, auto-orienting world hologram guide, and autonomous 3D Printer for **Oritech's Nuclear Reactor & Particle Accelerator** (Minecraft **26.1.2** / NeoForge).
 
 Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release notes, [TESTING.md](TESTING.md) for Default vs. **FTB Evolution 2** live comparison benchmarks & GIFs, and [GitHub Issues](https://github.com/NiceClown/JustEnoughOritech/issues) for bug reports.
 
@@ -22,6 +22,13 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
   <img src="docs/media/demo-heatmap-orbit.gif" alt="3D Thermal Heatmap and 360-degree Orbit" width="49%"/>
   <img src="docs/media/demo-printer-build.gif" alt="Translucent Ghost Projection and Autonomous 3D Printer" width="49%"/>
 </p>
+
+## What's New in 1.1.0
+
+- **Particle Accelerator JEI Simulator & Exact Physics Engine**: dedicated **Oritech Accelerator** JEI category with 1-click `[Accelerator ›]` / `[‹ Reactor]` switcher, 3-column UI matching the Reactor Simulator, pan/zoom 2D vector track editor, studio-shaded 3D Assembly scene with toggleable 3D particle beam & live orbiting packets, a **scrollable & searchable Recipe/Target Picker Table** (ready for custom modpack `oritech:particle_collision` recipes), and exact Oritech physics (`exp17+` `3·min+max` & `exp12–16` `a+b` bend formulas, synced `[particleAccelerator]` configs, motor RF/buffer checks, comparator `0..15`, and tachyon collector RF recovery).
+- **Flexible Constraint-Driven Accelerator Auto-Designer**: target any synced collision recipe, Black Hole (`15,000 m/s`), End/Nether Portal, or custom speed with optional **Max Ramp Time (s)**, **Max Cycles/Laps**, **Max Motors**, **Max Footprint**, injection topology (`Single-Ring Delayed`, `Simultaneous`, `Switch Ejector`), optimization priority (`Balanced` / `Compact` / `Fastest Ramp` / `Low Cost`), Speed Sensor, and Tachyon Collectors.
+- **Exact-Angle 3D Printer & Auto-Angle Ghost Placement**: automatically solves all 8 45° corner bends, switch rings, perpendicular motor/sensor tubes, and opposing outer/inner controllers. Both the **3D Printer** and **manual building along locked world ghosts** automatically set the exact block angle & bend and refresh Oritech's gate cache — zero manual right-clicking. Includes `AcceleratorWorldScanner` and 4 built-in Accelerator presets.
+- **Universal Method-Level Physics Verification & Soft `UNVERIFIED` Mode**: hashes only the actual Reactor & Accelerator physics methods via Java 25 `ClassFile` symbolic normalization so unrelated Oritech updates stay `VERIFIED`, and shows a non-blocking amber `Unverified` badge if physics bytecode changes while configs/blocks/recipes remain intact.
 
 ## What's New in 1.0.3
 
@@ -59,7 +66,7 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
 - **NeoForge**: `26.1.2.109+` (verified up to `26.1.2.130`)
 - **Java**: `25`
 - **JEI**: `29.53.0.115+` (verified up to `29.54.0.123`)
-- **Oritech**: `2.0.0-exp12` – `2.0.0-exp17` (automatic 14-class SHA-256 physics verification; tested in Standalone `exp12`/`exp16`/`exp17`, **ATM11** with 301 mods, and **FTB Evolution 2 v1.12.0** with 441 mods — see [TESTING.md](TESTING.md))
+- **Oritech**: `2.0.0-exp12` – `2.0.0-exp17+` (universal Java 25 `ClassFile` method-level physics verification + soft non-blocking `Unverified` mode for future builds; tested in Standalone `exp12`/`exp16`/`exp17`, **ATM11** with 301 mods, and **FTB Evolution 2 v1.12.0** with 441 mods — see [TESTING.md](TESTING.md))
 - **Optional**: **Jade** (`26.1.12+`) for in-world 3D Printer HUD details
 
 Install **Just Enough Oritech** on both client and server. At login and datapack reload, the server synchronizes Oritech's active reactor config, fuel recipes, and coolant tags cleanly.

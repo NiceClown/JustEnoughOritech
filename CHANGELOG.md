@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.1.0 — Particle Accelerator Simulator, Auto-Angle Ghosts & Universal Method-Level Verification
+
+Just Enough Oritech by **NiceClown**.
+
+Version **1.1.0** introduces a complete **Particle Accelerator Simulator, Flexible Auto-Designer, Exact-Angle 3D Printer & Auto-Orienting Ghost Projection** suite alongside a major architectural upgrade to **universal Java 25 `ClassFile` method-level physics verification** with a non-blocking soft `UNVERIFIED` mode.
+
+### Universal Method-Level Physics Verification & Soft `UNVERIFIED` Mode
+
+- **Normalized method-level bytecode hashing (`PhysicsCompatibility`)**: replaced whole-class SHA-256 hashing with Java 25 `java.lang.classfile.ClassFile` symbolic instruction normalization across only the actual physics methods (`13` Reactor methods, `19` Accelerator methods). Constant-pool renumbering, line numbers, debug tables, and changes to non-physics methods (`init()`, GUI packets, sounds, NBT) no longer break compatibility — Reactor physics hashes are now identical across `2.0.0-exp12` through `2.0.0-exp17` and future bugfix builds.
+- **Soft amber `UNVERIFIED` mode (`ServerConfigReader`, `ClientRuntimeConfig`, `SimulatorWidget`, `AcceleratorSimulatorWidget`)**: when Oritech's config fields, blocks, recipes, and API methods are intact and only a physics method's bytecode differs from tested builds, JEO now shows an amber **`Unverified (<version>)`** badge with a hover explanation while keeping simulation, Auto-Design, Blueprints, and the 3D Printer active using live server configs. Red blocking `INCOMPATIBLE` is reserved strictly for missing/broken APIs, invalid configs, or missing blocks/recipes.
+
+### Full Particle Accelerator Suite
+
+- **JEI Particle Accelerator Simulator (`JEIPlugin`, `AcceleratorWorkbench`, `AcceleratorSimulatorWidget`)**:
+  - Dedicated **Oritech Accelerator** JEI category registered on all 5 accelerator blocks (`particle_accelerator`, `accelerator_ring`, `accelerator_motor`, `accelerator_sensor`, `tachyon_absorber`), plus a 1-click **`[Accelerator ›]` / `[‹ Reactor]`** header switcher between both simulators.
+  - **3-column simulator layout** mirroring the Nuclear Reactor simulator: Left 2D pan/zoom vector track editor (mirror symmetry `Off`/`X`/`Z`/`4×`, 32-step Undo/Redo, MMB eyedropper/pan); Center tall, high-clarity **3D Accelerator Assembly** scene with studio face-normal shading on custom Oritech bent-ring/motor models, tight projected-bounds framing, recessed engineering floor grid, toggleable 3D particle beam guide & live orbiting 3D particle packets; Right **Target Picker**, playback controls (`1x`/`4x`/`12x`), and single-column Telemetry Summary / scrollable Block Material list (keeping the 3D scene visible while viewing materials).
+  - **Scrollable, searchable Recipe & Target Picker Table (`AcceleratorTargetPickerScreen`)**: replaces `<` / `>` arrow cycling in both the JEI Simulator and Auto-Designer with a modal table displaying all synced `oritech:particle_collision` server recipes (Output icon + name, Input A + Input B icons with tag cycling, required `J`, recipe ID tooltip, `[All]`/`[Items]` tabs, live search box, mouse-wheel + draggable scrollbar — ready for modpacks adding dozens or hundreds of custom recipes) alongside Nether Portal, End Portal, Black Hole, and Custom Speed goals.
+- **Exact Oritech Particle Physics & Live Config/Recipe Sync (`AcceleratorConfig`, `AcceleratorSimulation`, `ServerConfigReader`, `ReactorConfigPayload`)**:
+  - Syncs all 10 `[particleAccelerator]` & black-hole server config values, probes `bendTripleMin` (`3·min + max` on `exp17+` vs `a + b` on `exp12–16`), and discovers all `oritech:particle_collision` server recipes (`500 J` – `15,000 J`) via `ItemStackTemplate`.
+  - Exact replica of `AcceleratorParticleLogic`: Lap-1 `maxGateDist = 2.0`, 45° bent rings, redstone switch rings (unpowered/powered/auto-eject), motor RF cost & buffer checks, sensor comparator `0..15`, opposing outer-CCW vs inner-CW head-on collisions, and tachyon collector absorption.
+- **Flexible Constraint-Driven Auto-Designer (`AcceleratorDesigner`, `AcceleratorAutoDesignScreen`)**:
+  - Supports **Collision Recipes**, **Black Hole (`15,000 m/s`)**, **End Portal (`10,000 m/s`)**, **Nether Portal (`5,000 m/s`)**, and **Custom Speed (`1–50,000 m/s`)**.
+  - Configurable **Max Ramp Time (seconds)**, **Max Cycles / Laps**, **Max Motors**, **Max Footprint (`7–128`)**, **Injection Topology** (`Single-Ring Delayed Collider`, `Simultaneous Dual-Launch`, `Switch-Ring Exit Beam`), **Optimization Priority** (`Balanced`, `Compact`, `Fastest Ramp`, `Low Cost`), plus optional **Speed Sensor** and **Tachyon Collectors**. Automatically adds diagonal guide motors for `D >= 3` and verifies every candidate through `AcceleratorSimulation`.
+- **Automatic Orientation Solver, Exact-Angle 3D Printer & Manual Ghost Auto-Orient (`AcceleratorOrientationSolver`, `BuildableLayout`, `PlacementStates`, `GhostOrientRequest`, `PrinterEntity`, `ProjectionController`)**:
+  - Solves all 8 45° bent-ring cases, straight rings, 3-way switch rings, perpendicular motor/sensor tubes, outer/inner controller facings, and tachyon collector directions across all rotations and mirrors.
+  - **3D Printer** prints full accelerators with exact `facing`/`bent`/`redstone_state` (zero manual right-clicking), fixes wrong-angle blocks in place at zero item cost, and clears Oritech's static `AcceleratorParticleLogic` gate cache automatically.
+  - **Manual Ghost-Placement Auto-Orient**: while an accelerator ghost projection is locked in the world, manually placing rings/motors/sensors/controllers onto matching ghost cells automatically applies the ghost's exact angle and bend on the server (`GhostOrientRequest`) and refreshes Oritech's gate cache.
+- **Accelerator World Scanner & Built-in Presets (`AcceleratorWorldScanner`, `BlueprintLibrary`, `ReactorBlueprintItem`)**:
+  - `Shift + RMB` any accelerator block with a Blueprint (or click **Scan** in JEI) to scan built accelerators into blueprints; includes 4 built-in presets (`Compact 500J Collider`, `Balanced 2500J Collider`, `High-Energy 5000J Collider`, `Black Hole 15000 Ejector`). Full backward compatibility with `1.0.x` Reactor blueprints (`blueprints.json` & world items).
+
+### Verification
+
+- **189 / 189** JUnit 5 tests passing across `26` suites (`0` failures), including Java 25 `ClassFile` method-level hashing parity on real `exp12` & `exp17` JARs, synthetic physics vs non-physics mutation tests, all 8 bent-ring angles across all 8 rotations/mirrors, flexible designer constraints, modpack-scale (150-recipe) target picker filtering, `1.0.x` JSON backward compatibility, and EN/RU localization parity.
+- **17 / 17** live end-to-end checks passing in isolated Minecraft `26.1.2` + `Oritech 2.0.0-exp17` (`0` JEO log errors/warnings): verified `VERIFIED` status for both Reactor & Accelerator, 11 synced collision recipes, scrollable recipe table search/filtering, live manual ghost-placement auto-orient (`bent=2, facing=west`), 3D-printed octagonal `500 J` collider (`22/22` exact blockstates, `0` derailments up to `511 m/s`, real Oritech head-on collision crafting `minecraft:diamond`), `AcceleratorWorldScanner` round-trip, and Reactor `512 == 512 RF/t` parity regression.
+
 ## 1.0.3 — Oritech `2.0.0-exp17` Compatibility Update
 
 Just Enough Oritech by **NiceClown**.

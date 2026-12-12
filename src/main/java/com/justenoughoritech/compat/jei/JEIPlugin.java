@@ -1,13 +1,15 @@
 package com.justenoughoritech.compat.jei;
 
+import com.justenoughoritech.accel.AcceleratorParts;
+import com.justenoughoritech.client.AcceleratorSimulatorWidget;
 import com.justenoughoritech.client.SimulatorWidget;
-import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.IModPlugin;
+import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.helpers.IGuiHelper;
-import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.IFocusGroup;
-import mezz.jei.api.recipe.types.IRecipeType;
+import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.category.IRecipeCategory;
+import mezz.jei.api.recipe.types.IRecipeType;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
@@ -16,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 
 import java.util.List;
 
@@ -23,6 +26,17 @@ import java.util.List;
 public final class JEIPlugin implements IModPlugin {
     public static final IRecipeType<SimulatorRecipe> TYPE = IRecipeType.create(
             "just_enough_oritech", "reactor_simulator", SimulatorRecipe.class);
+
+    public static final IRecipeType<AcceleratorRecipe> ACCELERATOR_TYPE = IRecipeType.create(
+            "just_enough_oritech", "accelerator_simulator", AcceleratorRecipe.class);
+
+    private static final List<String> ACCELERATOR_CATALYST_IDS = List.of(
+            AcceleratorParts.CONTROLLER_BLOCK,
+            AcceleratorParts.RING_BLOCK,
+            AcceleratorParts.MOTOR_BLOCK,
+            AcceleratorParts.SENSOR_BLOCK,
+            AcceleratorParts.COLLECTOR_BLOCK
+    );
 
     private static mezz.jei.api.runtime.IJeiRuntime runtime;
 
@@ -38,6 +52,10 @@ public final class JEIPlugin implements IModPlugin {
         if (runtime != null) runtime.getRecipesGui().showTypes(List.of(TYPE));
     }
 
+    public static void openAcceleratorSimulator() {
+        if (runtime != null) runtime.getRecipesGui().showTypes(List.of(ACCELERATOR_TYPE));
+    }
+
     public static void showRecipe(ItemStack stack) {
         if (runtime == null || stack == null || stack.isEmpty()) return;
         var focus = runtime.getJeiHelpers().getFocusFactory()
@@ -50,46 +68,104 @@ public final class JEIPlugin implements IModPlugin {
     }
 
     @Override public void registerCategories(IRecipeCategoryRegistration registration) {
-        registration.addRecipeCategories(new SimulatorCategory(registration.getJeiHelpers().getGuiHelper()));
+        IGuiHelper helper = registration.getJeiHelpers().getGuiHelper();
+        registration.addRecipeCategories(
+                new SimulatorCategory(helper),
+                new AcceleratorCategory(helper)
+        );
     }
 
     @Override public void registerRecipes(IRecipeRegistration registration) {
         registration.addRecipes(TYPE, List.of(new SimulatorRecipe()));
+        registration.addRecipes(ACCELERATOR_TYPE, List.of(new AcceleratorRecipe()));
     }
 
     @Override public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
-        Block controller = BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("oritech", "nuclear_reactor_controller"));
-        if (controller != null && BuiltInRegistries.BLOCK.getKey(controller) != null
-                && BuiltInRegistries.BLOCK.getKey(controller).getNamespace().equals("oritech"))
+        Block controller = lookupOritechBlock("oritech:nuclear_reactor_controller");
+        if (controller != null) {
             registration.addCraftingStation(TYPE, new ItemStack(controller));
+        }
+        for (String id : ACCELERATOR_CATALYST_IDS) {
+            Block b = lookupOritechBlock(id);
+            if (b != null) {
+                registration.addCraftingStation(ACCELERATOR_TYPE, new ItemStack(b));
+            }
+        }
+    }
+
+    private static Block lookupOritechBlock(String fullId) {
+        Identifier id = Identifier.tryParse(fullId);
+        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) return null;
+        Block b = BuiltInRegistries.BLOCK.getValue(id);
+        Identifier key = BuiltInRegistries.BLOCK.getKey(b);
+        return key != null && "oritech".equals(key.getNamespace()) ? b : null;
     }
 
     public record SimulatorRecipe() {}
+    public record AcceleratorRecipe() {}
 
     private static final class SimulatorCategory implements IRecipeCategory<SimulatorRecipe> {
         private final mezz.jei.api.gui.drawable.IDrawable icon;
         private final Block controller;
+
         SimulatorCategory(IGuiHelper helper) {
-            Block controller = BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("oritech", "nuclear_reactor_controller"));
-            if (controller == null || BuiltInRegistries.BLOCK.getKey(controller) == null
-                    || !BuiltInRegistries.BLOCK.getKey(controller).getNamespace().equals("oritech"))
-                controller = net.minecraft.world.level.block.Blocks.FURNACE;
-            icon = helper.createDrawableItemLike(controller);
-            this.controller = controller;
+            Block found = lookupOritechBlock("oritech:nuclear_reactor_controller");
+            this.controller = found != null ? found : Blocks.FURNACE;
+            this.icon = helper.createDrawableItemLike(this.controller);
         }
+
         @Override public IRecipeType<SimulatorRecipe> getRecipeType() { return TYPE; }
         @Override public Component getTitle() { return Component.translatable("jei.just_enough_oritech.reactor.category"); }
         @Override public int getWidth() { return SimulatorWidget.displayWidth(); }
         @Override public int getHeight() { return SimulatorWidget.displayHeight(); }
         @Override public mezz.jei.api.gui.drawable.IDrawable getIcon() { return icon; }
-        @Override public void setRecipe(mezz.jei.api.gui.builder.IRecipeLayoutBuilder builder, SimulatorRecipe recipe, IFocusGroup focuses) {
-            // Index this reference page for both recipe and usage searches on the controller.
+
+        @Override public void setRecipe(mezz.jei.api.gui.builder.IRecipeLayoutBuilder builder,
+                                        SimulatorRecipe recipe, IFocusGroup focuses) {
             builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).add(controller);
             builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT).add(controller);
         }
+
         @Override public void createRecipeExtras(mezz.jei.api.gui.widgets.IRecipeExtrasBuilder builder,
-                                                  SimulatorRecipe recipe, IFocusGroup focuses) {
+                                                 SimulatorRecipe recipe, IFocusGroup focuses) {
             builder.addWidget(new SimulatorWidget());
+        }
+    }
+
+    private static final class AcceleratorCategory implements IRecipeCategory<AcceleratorRecipe> {
+        private final mezz.jei.api.gui.drawable.IDrawable icon;
+        private final Block controller;
+
+        AcceleratorCategory(IGuiHelper helper) {
+            Block found = lookupOritechBlock(AcceleratorParts.CONTROLLER_BLOCK);
+            this.controller = found != null ? found : Blocks.DISPENSER;
+            this.icon = helper.createDrawableItemLike(this.controller);
+        }
+
+        @Override public IRecipeType<AcceleratorRecipe> getRecipeType() { return ACCELERATOR_TYPE; }
+        @Override public Component getTitle() { return Component.translatable("jei.just_enough_oritech.accelerator.category"); }
+        @Override public int getWidth() { return AcceleratorSimulatorWidget.displayWidth(); }
+        @Override public int getHeight() { return AcceleratorSimulatorWidget.displayHeight(); }
+        @Override public mezz.jei.api.gui.drawable.IDrawable getIcon() { return icon; }
+
+        @Override public void setRecipe(mezz.jei.api.gui.builder.IRecipeLayoutBuilder builder,
+                                        AcceleratorRecipe recipe, IFocusGroup focuses) {
+            var inputs = builder.addInvisibleIngredients(RecipeIngredientRole.INPUT);
+            var outputs = builder.addInvisibleIngredients(RecipeIngredientRole.OUTPUT);
+            inputs.add(controller);
+            outputs.add(controller);
+            for (String id : ACCELERATOR_CATALYST_IDS) {
+                Block b = lookupOritechBlock(id);
+                if (b != null && b != controller) {
+                    inputs.add(b);
+                    outputs.add(b);
+                }
+            }
+        }
+
+        @Override public void createRecipeExtras(mezz.jei.api.gui.widgets.IRecipeExtrasBuilder builder,
+                                                 AcceleratorRecipe recipe, IFocusGroup focuses) {
+            builder.addWidget(new AcceleratorSimulatorWidget());
         }
     }
 }

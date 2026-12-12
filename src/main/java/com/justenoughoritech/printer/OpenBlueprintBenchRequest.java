@@ -53,7 +53,10 @@ public record OpenBlueprintBenchRequest(PrinterLayout layout, Optional<Blueprint
         var server = player.level().getServer();
         if (server == null) return;
         var settings = ServerConfigReader.read(server);
-        if (!settings.compatible() || request.layout().resolve(settings.maxSize()) == null) {
+        boolean valid = request.layout().isAccelerator()
+                ? (settings.acceleratorCompatible() && request.layout().resolveAccelerator() != null)
+                : (settings.compatible() && request.layout().resolve(settings.maxSize()) != null);
+        if (!valid) {
             player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_invalid"));
             return;
         }

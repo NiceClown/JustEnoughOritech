@@ -1,0 +1,621 @@
+package com.justenoughoritech.accel;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Exact tick-by-tick client-side replica of Oritech 2.0.0's {@code AcceleratorParticleLogic},
+ * {@code ParticleAcceleratorBlockEntity}, {@code AcceleratorSensorBlockEntity}, and
+ * {@code TachyonAbsorberBlockEntity}.
+ */
+public final class AcceleratorSimulation {
+    public enum InjectionMode {
+        /** Beam 1 ramps until reaching target speed, then opposing Beam 2 injects for immediate collision. */
+        DELAYED_COLLIDER,
+        /** All controllers inject at tick 0 (collides on first meeting). */
+        SIMULTANEOUS_COLLIDER,
+        /** Single beam orbits with switches bent until reaching target speed, then powers switches to eject. */
+        SINGLE_BEAM_SWITCH,
+        /** Single beam orbits in closed loop until reaching target speed or derailing. */
+        SINGLE_BEAM_LOOP
+    }
+
+    public enum SwitchOverride {
+        AUTO_AT_TARGET,
+        ALWAYS_BENT,
+        ALWAYS_STRAIGHT
+    }
+
+    public enum Status {
+        COLLIDED,
+        TARGET_REACHED,
+        EJECTED_AT_TARGET,
+        DERAILED_FAST,
+        DERAILED_NO_GATE,
+        STALLED_NO_MOTORS,
+        TIMEOUT,
+        INVALID_NO_CONTROLLER,
+        INVALID_NO_ENTRY_RING
+    }
+
+    public record SimParams(
+            int targetSpeed,
+            InjectionMode injectionMode,
+            SwitchOverride switchOverride,
+            boolean fullSpeedPerBeam,
+            int maxTicks,
+            int maxLaps
+    ) {
+        public SimParams {
+            targetSpeed = Math.clamp(targetSpeed, 1, 100_000);
+            injectionMode = injectionMode == null ? InjectionMode.DELAYED_COLLIDER : injectionMode;
+            switchOverride = switchOverride == null ? SwitchOverride.AUTO_AT_TARGET : switchOverride;
+            maxTicks = Math.clamp(maxTicks, 1, 20_000);
+            maxLaps = Math.max(0, maxLaps);
+        }
+
+        public static SimParams forTarget(int targetSpeed, InjectionMode mode) {
+            return new SimParams(targetSpeed, mode, SwitchOverride.AUTO_AT_TARGET, false, 6_000, 0);
+        }
+    }
+
+    public record ParticleDot(int controllerIndex, double x, double z, long velocity) {}
+
+    public record Frame(int tick, List<ParticleDot> particles) {}
+
+    public record Result(
+            Status status,
+            long peakSpeed,
+            long collisionEnergy,
+            int ticksElapsed,
+            int lapsCompleted,
+            long totalMotorRf,
+            long peakSingleMotorRf,
+            boolean motorBufferExceeded,
+            int maxSensorComparator,
+            int targetSensorComparator,
+            long estimatedTachyonRf,
+            int tachyonRaysCaught,
+            int tachyonMaxRange,
+            BlockPos failureCell,
+            BlockPos collisionCell,
+            float failedBendDist,
+            float requiredBendDist,
+            List<Frame> frames
+    ) {
+        public double secondsElapsed() {
+            return ticksElapsed / 20.0;
+        }
+
+        public double averageRfPerTick() {
+            return ticksElapsed <= 0 ? 0.0 : (double) totalMotorRf / ticksElapsed;
+        }
+
+        public boolean isSuccess(int targetSpeed) {
+            return switch (status) {
+                case COLLIDED -> collisionEnergy >= targetSpeed;
+                case TARGET_REACHED, EJECTED_AT_TARGET -> peakSpeed >= targetSpeed;
+                default -> false;
+            };
+        }
+    }
+
+    private static final class GateInfo {
+        final int x, z;
+        final AcceleratorParts.Kind kind;
+        final Direction facing;
+        final int baseBent;
+        final boolean isSwitch;
+
+        GateInfo(int x, int z, AcceleratorParts.Kind kind, Map<String, String> props) {
+            this.x = x;
+            this.z = z;
+            this.kind = kind;
+            this.facing = AcceleratorOrientationSolver.parseDirection(props.get("facing"), Direction.EAST);
+            int bent = 0;
+            try {
+                if (props.containsKey("bent")) bent = Integer.parseInt(props.get("bent"));
+            } catch (NumberFormatException ignored) {}
+            this.baseBent = bent;
+            this.isSwitch = kind == AcceleratorParts.Kind.SWITCH_RING;
+        }
+    }
+
+    private static final class ControllerInfo {
+        final int index;
+        final int x, z;
+        final Direction facing;
+        final int entryX, entryZ;
+        final int launchDx, launchDz;
+
+        ControllerInfo(int index, int x, int z, Direction facing) {
+            this.index = index;
+            this.x = x;
+            this.z = z;
+            this.facing = facing;
+            int[] entryOff = AcceleratorOrientationSolver.controllerEntryOffset(facing);
+            this.entryX = x + entryOff[0];
+            this.entryZ = z + entryOff[1];
+            int[] launch = AcceleratorOrientationSolver.controllerLaunchVector(facing);
+            this.launchDx = launch[0];
+            this.launchDz = launch[1];
+        }
+    }
+
+    private static final class SimParticle {
+        final ControllerInfo owner;
+        double posX, posZ;
+        long velocity;
+        int lastGateX, lastGateZ;
+        int nextGateX, nextGateZ;
+        float lastBendDist;
+        float lastBendDist2;
+        int laps;
+        int gatesCrossed;
+        boolean alive = true;
+
+        SimParticle(ControllerInfo owner, int entryX, int entryZ, int nextX, int nextZ) {
+            this.owner = owner;
+            this.posX = entryX + 0.5;
+            this.posZ = entryZ + 0.5;
+            this.velocity = 1L;
+            this.lastGateX = entryX;
+            this.lastGateZ = entryZ;
+            this.nextGateX = nextX;
+            this.nextGateZ = nextZ;
+            this.lastBendDist = 0f;
+            this.lastBendDist2 = 0f;
+        }
+    }
+
+    private AcceleratorSimulation() {}
+
+    public static Result simulate(AcceleratorLayout layout, AcceleratorConfig config, SimParams params) {
+        AcceleratorConfig cfg = config == null ? AcceleratorConfig.DEFAULT : config;
+        SimParams p = params == null ? SimParams.forTarget(500, InjectionMode.DELAYED_COLLIDER) : params;
+        int targetComp = AcceleratorConfig.sensorComparatorOutput(p.targetSpeed());
+
+        if (layout == null) {
+            return invalid(Status.INVALID_NO_CONTROLLER, targetComp);
+        }
+
+        int w = layout.width(), l = layout.length();
+        var gates = new HashMap<Long, GateInfo>();
+        var controllers = new ArrayList<ControllerInfo>();
+        var collectors = new ArrayList<GateInfo>();
+        var solved = layout.solvedPropertiesMap(cfg.maxGateDist());
+
+        for (int z = 0; z < l; z++) {
+            for (int x = 0; x < w; x++) {
+                AcceleratorParts.Kind k = layout.get(x, z);
+                if (k == AcceleratorParts.Kind.EMPTY) continue;
+                Map<String, String> props = solved.getOrDefault(AcceleratorLayout.pack(x, z), Map.of());
+                if (k.isTrackGate()) {
+                    gates.put(AcceleratorLayout.pack(x, z), new GateInfo(x, z, k, props));
+                } else if (k == AcceleratorParts.Kind.CONTROLLER) {
+                    Direction f = AcceleratorOrientationSolver.parseDirection(props.get("facing"), Direction.NORTH);
+                    controllers.add(new ControllerInfo(controllers.size(), x, z, f));
+                } else if (k == AcceleratorParts.Kind.TACHYON_COLLECTOR) {
+                    collectors.add(new GateInfo(x, z, k, props));
+                }
+            }
+        }
+
+        if (controllers.isEmpty()) {
+            return invalid(Status.INVALID_NO_CONTROLLER, targetComp);
+        }
+
+        // Validate entry rings for controllers
+        var validControllers = new ArrayList<ControllerInfo>();
+        for (ControllerInfo c : controllers) {
+            GateInfo entry = gates.get(AcceleratorLayout.pack(c.entryX, c.entryZ));
+            if (entry != null && entry.kind.isRing()) {
+                validControllers.add(c);
+            }
+        }
+        if (validControllers.isEmpty()) {
+            return invalid(Status.INVALID_NO_ENTRY_RING, targetComp);
+        }
+
+        // Choose effective injection mode
+        InjectionMode mode = p.injectionMode();
+        if ((mode == InjectionMode.DELAYED_COLLIDER || mode == InjectionMode.SIMULTANEOUS_COLLIDER)
+                && validControllers.size() < 2) {
+            mode = layout.count(AcceleratorParts.Kind.SWITCH_RING) > 0
+                    ? InjectionMode.SINGLE_BEAM_SWITCH
+                    : InjectionMode.SINGLE_BEAM_LOOP;
+        }
+
+        var active = new ArrayList<SimParticle>();
+        boolean secondInjected = false;
+
+        // Spawn initial particle(s)
+        if (mode == InjectionMode.SIMULTANEOUS_COLLIDER) {
+            for (ControllerInfo c : validControllers) {
+                SimParticle sp = spawnParticle(c, gates, cfg);
+                if (sp == null) {
+                    return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, false,
+                            0, targetComp, 0L, 0, 0, new BlockPos(c.entryX, 0, c.entryZ), null, 0f, 0f, List.of());
+                }
+                active.add(sp);
+            }
+            secondInjected = true;
+        } else {
+            ControllerInfo first = validControllers.getFirst();
+            SimParticle sp = spawnParticle(first, gates, cfg);
+            if (sp == null) {
+                return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, false,
+                        0, targetComp, 0L, 0, 0, new BlockPos(first.entryX, 0, first.entryZ), null, 0f, 0f, List.of());
+            }
+            active.add(sp);
+        }
+
+        long peakSpeed = 1L;
+        long totalMotorRf = 0L;
+        long peakSingleMotorRf = 0L;
+        boolean motorBufferExceeded = false;
+        double maxSensorSpeed = 0.0;
+        var motorRfByPos = new HashMap<Long, Long>();
+        var frames = new ArrayList<Frame>();
+        var tickOccupied = new HashMap<Long, SimParticle>();
+
+        long delayThreshold = p.fullSpeedPerBeam() ? p.targetSpeed() : Math.max(1L, p.targetSpeed() - 1L);
+        int maxLaps = p.maxLaps();
+        int maxTicks = p.maxTicks();
+        int stallTicks = 0;
+        long lastTickPeak = 1L;
+
+        // Record initial frame
+        frames.add(snapshotFrame(0, active));
+
+        for (int tick = 1; tick <= maxTicks; tick++) {
+            tickOccupied.clear();
+
+            // Delayed collider: inject second beam once primary beam reaches threshold
+            if (mode == InjectionMode.DELAYED_COLLIDER && !secondInjected && validControllers.size() >= 2) {
+                if (active.getFirst().velocity >= delayThreshold) {
+                    ControllerInfo second = validControllers.get(1);
+                    SimParticle sp2 = spawnParticle(second, gates, cfg);
+                    if (sp2 == null) {
+                        return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
+                                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                                0L, 0, 0, new BlockPos(second.entryX, 0, second.entryZ), null, 0f, 0f, List.copyOf(frames));
+                    }
+                    active.add(sp2);
+                    secondInjected = true;
+                }
+            }
+
+            boolean switchesPowered = switch (p.switchOverride()) {
+                case ALWAYS_STRAIGHT -> true;
+                case ALWAYS_BENT -> false;
+                case AUTO_AT_TARGET -> mode == InjectionMode.SINGLE_BEAM_SWITCH && peakSpeed >= p.targetSpeed();
+            };
+
+            for (SimParticle sp : active) {
+                if (!sp.alive) continue;
+                float remaining = (float) sp.velocity;
+                SimParticle collidedWith = null;
+                var sharedGates = new ArrayList<Long>();
+
+                // Cap inner loop to prevent pathological zero-length infinite loops
+                int safetySteps = 0;
+                while (remaining > 0.1f && safetySteps++ < 20_000) {
+                    double targetX = sp.nextGateX + 0.5;
+                    double targetZ = sp.nextGateZ + 0.5;
+                    double dx = targetX - sp.posX;
+                    double dz = targetZ - sp.posZ;
+                    double distToNext = Math.hypot(dx, dz);
+                    double step = Math.min(distToNext, remaining);
+                    remaining -= (float) step;
+
+                    // Record gate occupancy & check collision (matching Oritech updateParticleCollision on lastGate & nextGate)
+                    long lastKey = AcceleratorLayout.pack(sp.lastGateX, sp.lastGateZ);
+                    SimParticle otherLast = recordAndCheckCollision(tickOccupied, lastKey, sp, sharedGates);
+                    if (otherLast != null) collidedWith = otherLast;
+                    long nextKey = AcceleratorLayout.pack(sp.nextGateX, sp.nextGateZ);
+                    SimParticle otherNext = recordAndCheckCollision(tickOccupied, nextKey, sp, sharedGates);
+                    if (otherNext != null) collidedWith = otherNext;
+
+                    if (distToNext > 1e-6) {
+                        sp.posX += (dx / distToNext) * step;
+                        sp.posZ += (dz / distToNext) * step;
+                    }
+                    sp.lastBendDist += (float) step;
+
+                    if (step >= distToNext - 0.1) {
+                        int reachedX = sp.nextGateX;
+                        int reachedZ = sp.nextGateZ;
+                        int arrDx = Integer.compare(reachedX, sp.lastGateX);
+                        int arrDz = Integer.compare(reachedZ, sp.lastGateZ);
+
+                        GateInfo reachedGate = gates.get(AcceleratorLayout.pack(reachedX, reachedZ));
+                        if (reachedGate == null) {
+                            if (collidedWith != null) {
+                                return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
+                                        peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                        collectors, cfg, frames);
+                            }
+                            return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
+                                    totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                    AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                                    0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null, 0f, 0f, List.copyOf(frames));
+                        }
+
+                        int[] exitDir = exitDirection(reachedGate, arrDx, arrDz, switchesPowered);
+                        int[] nextGate = findNextGate(gates, w, l, reachedX, reachedZ, exitDir[0], exitDir[1],
+                                cfg.maxGateDistanceFor((float) sp.velocity));
+
+                        if (nextGate == null) {
+                            if (collidedWith != null) {
+                                return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
+                                        peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                        collectors, cfg, frames);
+                            }
+                            if (mode == InjectionMode.SINGLE_BEAM_SWITCH && switchesPowered && sp.velocity >= p.targetSpeed()) {
+                                frames.add(snapshotFrame(tick, active));
+                                return new Result(Status.EJECTED_AT_TARGET, Math.max(peakSpeed, sp.velocity), 0L,
+                                        tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                        AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                                        0L, 0, 0, null, new BlockPos(reachedX, 0, reachedZ), 0f, 0f, List.copyOf(frames));
+                            }
+                            return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
+                                    totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                    AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                                    0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null, 0f, 0f, List.copyOf(frames));
+                        }
+
+                        boolean bent = (arrDx != exitDir[0] || arrDz != exitDir[1]);
+                        if (bent) {
+                            float bendDist = cfg.particleBendDistance(sp.lastBendDist, sp.lastBendDist2);
+                            float reqBend = cfg.requiredBendDistanceFor((float) sp.velocity);
+                            if (bendDist <= reqBend) {
+                                if (collidedWith != null) {
+                                    return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
+                                            peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                            collectors, cfg, frames);
+                                }
+                                return new Result(Status.DERAILED_FAST, peakSpeed, 0L, tick, maxLaps(active),
+                                        totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                        AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                                        0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null,
+                                        bendDist, reqBend, List.copyOf(frames));
+                            }
+                            sp.lastBendDist2 = sp.lastBendDist;
+                            sp.lastBendDist = 0f;
+                        }
+
+                        // Motor & sensor interactions
+                        if (reachedGate.kind == AcceleratorParts.Kind.MOTOR) {
+                            long cost = sp.velocity * cfg.accelerationRfCost();
+                            totalMotorRf += cost;
+                            long mKey = AcceleratorLayout.pack(reachedX, reachedZ);
+                            long mTotal = motorRfByPos.merge(mKey, cost, Long::sum);
+                            if (mTotal > peakSingleMotorRf) peakSingleMotorRf = mTotal;
+                            if (mTotal > cfg.motorRfCapacity()) motorBufferExceeded = true;
+                            sp.velocity += 1L;
+                            if (sp.velocity > peakSpeed) peakSpeed = sp.velocity;
+                            if (mode == InjectionMode.SINGLE_BEAM_SWITCH
+                                    && p.switchOverride() == SwitchOverride.AUTO_AT_TARGET
+                                    && peakSpeed >= p.targetSpeed()) {
+                                switchesPowered = true;
+                            }
+                        } else if (reachedGate.kind == AcceleratorParts.Kind.SENSOR) {
+                            if (sp.velocity > maxSensorSpeed) maxSensorSpeed = sp.velocity;
+                        }
+
+                        sp.gatesCrossed++;
+                        if (reachedX == sp.owner.entryX && reachedZ == sp.owner.entryZ && sp.gatesCrossed > 2) {
+                            sp.laps++;
+                        }
+
+                        sp.lastGateX = reachedX;
+                        sp.lastGateZ = reachedZ;
+                        sp.nextGateX = nextGate[0];
+                        sp.nextGateZ = nextGate[1];
+                    }
+                }
+
+                if (collidedWith != null) {
+                    return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
+                            peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                            collectors, cfg, frames);
+                }
+            }
+
+            if (frames.size() < 240 || tick % Math.max(1, maxTicks / 160) == 0) {
+                frames.add(snapshotFrame(tick, active));
+            }
+
+            if (mode == InjectionMode.SINGLE_BEAM_LOOP && peakSpeed >= p.targetSpeed()) {
+                if (frames.isEmpty() || frames.getLast().tick() != tick) frames.add(snapshotFrame(tick, active));
+                return new Result(Status.TARGET_REACHED, peakSpeed, 0L, tick, maxLaps(active),
+                        totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                        AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                        0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
+            }
+
+            if (maxLaps > 0 && maxLaps(active) >= maxLaps) {
+                return new Result(
+                        mode == InjectionMode.SINGLE_BEAM_LOOP && peakSpeed >= p.targetSpeed()
+                                ? Status.TARGET_REACHED : Status.TIMEOUT,
+                        peakSpeed, 0L, tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                        AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                        0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
+            }
+
+            // Detect stalled ring with no motors (no speed gain over 200 ticks & completed >= 2 laps)
+            if (peakSpeed == lastTickPeak) {
+                stallTicks++;
+                if (stallTicks > 200 && maxLaps(active) >= 2 && peakSpeed < p.targetSpeed()) {
+                    return new Result(Status.STALLED_NO_MOTORS, peakSpeed, 0L, tick, maxLaps(active),
+                            totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                            AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                            0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
+                }
+            } else {
+                lastTickPeak = peakSpeed;
+                stallTicks = 0;
+            }
+        }
+
+        return new Result(Status.TIMEOUT, peakSpeed, 0L, maxTicks, maxLaps(active),
+                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
+    }
+
+    private static Result invalid(Status status, int targetComp) {
+        return new Result(status, 0L, 0L, 0, 0, 0L, 0L, false, 0, targetComp, 0L, 0, 0, null, null, 0f, 0f, List.of());
+    }
+
+    private static SimParticle spawnParticle(ControllerInfo ctrl, Map<Long, GateInfo> gates, AcceleratorConfig cfg) {
+        int[] next = findNextGate(gates, Integer.MAX_VALUE, Integer.MAX_VALUE,
+                ctrl.entryX, ctrl.entryZ, ctrl.launchDx, ctrl.launchDz, cfg.maxGateDistanceFor(1.0f));
+        if (next == null) return null;
+        return new SimParticle(ctrl, ctrl.entryX, ctrl.entryZ, next[0], next[1]);
+    }
+
+    private static SimParticle recordAndCheckCollision(Map<Long, SimParticle> occupied, long gateKey,
+                                                       SimParticle self, List<Long> sharedGates) {
+        SimParticle existing = occupied.putIfAbsent(gateKey, self);
+        if (existing != null && existing.owner.index != self.owner.index) {
+            sharedGates.add(gateKey);
+            return existing;
+        }
+        return null;
+    }
+
+    private static Result buildCollision(
+            SimParticle p1, SimParticle p2, List<Long> sharedGates, int tick, List<SimParticle> active,
+            long totalMotorRf, long peakSingleMotorRf, boolean motorBufferExceeded,
+            double maxSensorSpeed, int targetComp, List<GateInfo> collectors,
+            AcceleratorConfig cfg, List<Frame> frames
+    ) {
+        long collisionEnergy = p1.velocity + p2.velocity;
+        long peak = Math.max(p1.velocity, p2.velocity);
+        BlockPos collisionPos;
+        if (!sharedGates.isEmpty()) {
+            long mid = sharedGates.get(sharedGates.size() / 2);
+            collisionPos = new BlockPos((int) (mid >> 32), 0, (int) mid);
+        } else {
+            collisionPos = new BlockPos((int) Math.floor(p1.posX), 0, (int) Math.floor(p1.posZ));
+        }
+
+        // Estimate Tachyon Collector RF recovery from placed collectors within maxRange
+        int rayCount = AcceleratorConfig.tachyonRayCount(collisionEnergy);
+        int maxRange = AcceleratorConfig.tachyonMaxRange(collisionEnergy);
+        long totalTachyonRf = cfg.totalTachyonCollisionRf(collisionEnergy);
+        int raysCaught = 0;
+        long recoveredRf = 0L;
+        if (!collectors.isEmpty() && rayCount > 0 && maxRange > 0 && totalTachyonRf > 0L) {
+            long rfPerRay = totalTachyonRf / rayCount;
+            double colX = collisionPos.getX() + 0.5, colZ = collisionPos.getZ() + 0.5;
+            // Deterministic angular fan matching Oritech's 360-degree horizontal tachyon ray spread
+            var collectorStored = new long[collectors.size()];
+            for (int r = 0; r < rayCount; r++) {
+                double angle = (2.0 * Math.PI * r) / rayCount;
+                double rdx = Math.cos(angle), rdz = Math.sin(angle);
+                int hitIdx = -1;
+                double hitDist = maxRange + 0.5;
+                for (int c = 0; c < collectors.size(); c++) {
+                    GateInfo col = collectors.get(c);
+                    double vx = (col.x + 0.5) - colX;
+                    double vz = (col.z + 0.5) - colZ;
+                    double proj = vx * rdx + vz * rdz;
+                    if (proj <= 0.1 || proj > hitDist) continue;
+                    double perp = Math.abs(vx * (-rdz) + vz * rdx);
+                    if (perp <= 0.65) {
+                        hitDist = proj;
+                        hitIdx = c;
+                    }
+                }
+                if (hitIdx >= 0) {
+                    raysCaught++;
+                    long room = Math.max(0L, cfg.collectorEnergyStorage() - collectorStored[hitIdx]);
+                    long gain = Math.min(room, rfPerRay);
+                    collectorStored[hitIdx] += gain;
+                    recoveredRf += gain;
+                }
+            }
+        }
+
+        frames.add(snapshotFrame(tick, active));
+        return new Result(Status.COLLIDED, peak, collisionEnergy, tick, maxLaps(active),
+                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
+                recoveredRf, raysCaught, maxRange, null, collisionPos, 0f, 0f, List.copyOf(frames));
+    }
+
+    private static int maxLaps(List<SimParticle> active) {
+        int m = 0;
+        for (SimParticle sp : active) if (sp.laps > m) m = sp.laps;
+        return m;
+    }
+
+    private static Frame snapshotFrame(int tick, List<SimParticle> active) {
+        var dots = new ArrayList<ParticleDot>(active.size());
+        for (SimParticle sp : active) {
+            dots.add(new ParticleDot(sp.owner.index, sp.posX, sp.posZ, sp.velocity));
+        }
+        return new Frame(tick, List.copyOf(dots));
+    }
+
+    /** Exact replica of Oritech {@code AcceleratorParticleLogic.getGateExitDirection}. */
+    static int[] exitDirection(GateInfo gate, int arrDx, int arrDz, boolean switchPowered) {
+        if (gate.kind == AcceleratorParts.Kind.MOTOR || gate.kind == AcceleratorParts.Kind.SENSOR) {
+            return new int[]{ arrDx, arrDz };
+        }
+        int effectiveBent = (gate.isSwitch && switchPowered) ? 0 : gate.baseBent;
+        int fx = gate.facing.getStepX();
+        int fz = gate.facing.getStepZ();
+
+        if (effectiveBent == 0) {
+            // Straight ring: continue along arrival direction when aligned with ±facing, else along facing
+            if ((arrDx == fx && arrDz == fz) || (arrDx == -fx && arrDz == -fz)) {
+                return new int[]{ arrDx, arrDz };
+            }
+            return new int[]{ fx, fz };
+        }
+
+        // Bent 45° ring (bent == 1: facing + clockWise; bent == 2: facing + counterClockWise)
+        Direction side = effectiveBent == 1 ? gate.facing.getClockWise() : gate.facing.getCounterClockWise();
+        int diagX = fx + side.getStepX();
+        int diagZ = fz + side.getStepZ();
+
+        // Arriving from cardinal stem (-facing) -> arrival vector is +facing -> bend toward diag
+        if (arrDx == fx && arrDz == fz) {
+            return new int[]{ diagX, diagZ };
+        }
+        // Arriving from diagonal arm (diag) -> arrival vector is -diag -> bend toward cardinal stem (-facing)
+        if (arrDx == -diagX && arrDz == -diagZ) {
+            return new int[]{ -fx, -fz };
+        }
+        // Arriving from straight front (+facing) into an unpowered Y-merge switch -> exit toward cardinal stem (-facing)
+        if (arrDx == -fx && arrDz == -fz) {
+            return new int[]{ -fx, -fz };
+        }
+        return new int[]{ arrDx, arrDz };
+    }
+
+    private static int[] findNextGate(Map<Long, GateInfo> gates, int width, int length,
+                                      int startX, int startZ, int dirX, int dirZ, float maxDist) {
+        if (dirX == 0 && dirZ == 0) return null;
+        double stepLen = (dirX != 0 && dirZ != 0) ? Math.sqrt(2.0) : 1.0;
+        for (int step = 1; (int) (step * stepLen) <= maxDist; step++) {
+            int nx = startX + dirX * step;
+            int nz = startZ + dirZ * step;
+            if (nx < 0 || nz < 0 || nx >= width || nz >= length) break;
+            if (gates.containsKey(AcceleratorLayout.pack(nx, nz))) {
+                return new int[]{ nx, nz };
+            }
+        }
+        return null;
+    }
+}

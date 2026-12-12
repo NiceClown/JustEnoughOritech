@@ -1,5 +1,6 @@
 package com.justenoughoritech.printer;
 
+import com.justenoughoritech.accel.AcceleratorParts;
 import com.justenoughoritech.network.ServerConfigReader;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.justenoughoritech.sim.ReactorParts;
@@ -61,13 +62,46 @@ public final class ReactorBlueprintItem extends Item {
         var pos = context.getClickedPos();
         if (player == null || !player.isSecondaryUseActive()) return InteractionResult.PASS;
         var key = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock());
-        if (key == null || !"oritech:nuclear_reactor_controller".equals(key.toString())) {
+        if (key == null) return InteractionResult.PASS;
+        String id = key.toString();
+
+        boolean isReactorController = "oritech:nuclear_reactor_controller".equals(id);
+        boolean isAcceleratorPart = AcceleratorParts.isAcceleratorBlockId(id);
+        if (!isReactorController && !isAcceleratorPart) {
             return InteractionResult.PASS;
         }
         if (level.isClientSide() || !(level instanceof ServerLevel server)) {
             return InteractionResult.SUCCESS;
         }
         var settings = ServerConfigReader.read(server.getServer());
+
+        if (isAcceleratorPart) {
+            if (!settings.acceleratorCompatible()) {
+                player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"));
+                return InteractionResult.CONSUME;
+            }
+            var scannedOpt = AcceleratorWorldScanner.scan(server, pos, settings.acceleratorConfig().maxGateDist());
+            if (scannedOpt.isEmpty()) {
+                player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"));
+                return InteractionResult.CONSUME;
+            }
+            var scanned = scannedOpt.get();
+            var stack = context.getItemInHand();
+            var existing = stack.get(PrinterContent.BLUEPRINT_DATA.get());
+            String label = existing != null && !existing.name().isBlank()
+                    ? existing.name()
+                    : "Accel " + scanned.layout().width() + "x" + scanned.layout().length();
+            var nextData = new BlueprintData(
+                    PrinterLayout.from(scanned.layout()),
+                    Optional.of(new BlueprintData.Anchor(server.dimension().identifier(), scanned.origin(), Rotation.NONE)),
+                    label);
+            stack.set(PrinterContent.BLUEPRINT_DATA.get(), nextData);
+            server.playSound(null, pos, SoundEvents.UI_CARTOGRAPHY_TABLE_TAKE_RESULT, SoundSource.PLAYERS, 0.7f, 1.15f);
+            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scanned",
+                    scanned.layout().width(), scanned.layout().length(), scanned.layout().totalBlocks()));
+            return InteractionResult.SUCCESS;
+        }
+
         if (!settings.compatible()) {
             player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_scan_failed"));
             return InteractionResult.CONSUME;
@@ -105,8 +139,13 @@ public final class ReactorBlueprintItem extends Item {
             return;
         }
         var layout = data.layout();
-        lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_size",
-                layout.width(), layout.length(), layout.height(), layout.ports()).withStyle(ChatFormatting.AQUA));
+        if (layout.isAccelerator()) {
+            lines.accept(Component.translatable("gui.just_enough_oritech.accel.blueprint_size",
+                    layout.width(), layout.length(), Stats.totalBlocks(layout)).withStyle(ChatFormatting.AQUA));
+        } else {
+            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_size",
+                    layout.width(), layout.length(), layout.height(), layout.ports()).withStyle(ChatFormatting.AQUA));
+        }
         if (data.anchor().isPresent()) {
             var anchor = data.anchor().get();
             lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_anchored",
@@ -144,12 +183,15 @@ public final class ReactorBlueprintItem extends Item {
 
         public static long totalBlocks(PrinterLayout layout) {
             if (layout == null || layout.width() < 1 || layout.length() < 1 || layout.height() < 1) return 0L;
-            long outer = (long) (layout.width() + 2) * (layout.length() + 2) * (layout.height() + 2);
-            long inner = (long) layout.width() * layout.length() * layout.height();
             long nonEmpty = 0L;
             for (String cell : layout.cells()) {
                 if (cell != null && !cell.isEmpty()) nonEmpty++;
             }
+            if (layout.isAccelerator()) {
+                return nonEmpty;
+            }
+            long outer = (long) (layout.width() + 2) * (layout.length() + 2) * (layout.height() + 2);
+            long inner = (long) layout.width() * layout.length() * layout.height();
             return (outer - inner) + nonEmpty * layout.height();
         }
 

@@ -42,7 +42,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     private OritechButton facePrev, faceNext, rotLeft, rotRight, flipX, flipZ, resetBtn;
     private OritechButton redstoneBtn, modeBtn, previewBtn, aimBtn;
     private int offset;
-    private ReactorLayout previewLayout;
+    private com.justenoughoritech.printer.BuildableLayout previewLayout;
     private Rotation previewRot;
     private Mirror previewMirror;
     private List<ReactorLayout.Placement> shell = List.of();
@@ -359,11 +359,11 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
             previewLayout = layout;
             previewRot = rot;
             previewMirror = mir;
-            shell = layout.shellPlacements(rot, mir);
+            shell = layout.previewPlacements(rot, mir);
         }
         AssemblyPreview.draw(graphics, shell, width, height, length, -1, null, null,
-                orientation, zoom, MODEL_X + 1, MODEL_Y + 1, MODEL_W - 2, MODEL_H - 14, false);
-        var facing = layout.controllerFacing(rot, mir);
+                orientation, zoom, MODEL_X + 1, MODEL_Y + 1, MODEL_W - 2, MODEL_H - 14, false, !layout.isAccelerator());
+        var facing = printer.controllerFacing();
         Component badge = tr(mir == Mirror.NONE ? "printer_orient_badge" : "printer_orient_mirrored",
                 BlueprintData.rotationDegrees(rot), tr("face." + facing.getName()));
         line(graphics, badge, MODEL_X + 4, MODEL_Y + MODEL_H - 11, MODEL_W - 8, OritechTheme.CYAN_BRIGHT);

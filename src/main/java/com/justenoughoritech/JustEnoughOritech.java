@@ -39,7 +39,7 @@ public final class JustEnoughOritech {
     }
 
     private void registerPayloads(RegisterPayloadHandlersEvent event) {
-        var registrar=event.registrar("1.0.0");
+        var registrar=event.registrar("1.1.0");
         registrar.playToClient(ReactorConfigPayload.TYPE, ReactorConfigPayload.STREAM_CODEC,
                 ReactorConfigPayload::handleClient);
         registrar.playToClient(com.justenoughoritech.printer.PrinterReport.TYPE,
@@ -52,6 +52,8 @@ public final class JustEnoughOritech {
                 com.justenoughoritech.printer.UpdateBlueprintBenchNameRequest.CODEC, com.justenoughoritech.printer.UpdateBlueprintBenchNameRequest::receive);
         registrar.playToServer(com.justenoughoritech.printer.PrinterControlRequest.TYPE,
                 com.justenoughoritech.printer.PrinterControlRequest.CODEC, com.justenoughoritech.printer.PrinterControlRequest::receive);
+        registrar.playToServer(com.justenoughoritech.printer.GhostOrientRequest.TYPE,
+                com.justenoughoritech.printer.GhostOrientRequest.CODEC, com.justenoughoritech.printer.GhostOrientRequest::receive);
     }
 
     private void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {

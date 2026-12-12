@@ -2,6 +2,7 @@ package com.justenoughoritech.client;
 
 import com.justenoughoritech.sim.ReactorLayout;
 import com.justenoughoritech.sim.ReactorParts;
+import com.justenoughoritech.sim.ReactorSimulation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -9,42 +10,53 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.pip.PictureInPictureRenderer;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.gui.pip.PictureInPictureRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import com.justenoughoritech.sim.ReactorSimulation;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 
 final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.State> {
-    static final float DEFAULT_PITCH=(float)Math.PI/6, DEFAULT_YAW=(float)Math.PI/4;
+    static final float DEFAULT_PITCH = (float) Math.PI / 6, DEFAULT_YAW = (float) Math.PI / 4;
     static final float MIN_ZOOM = 0.4f, MAX_ZOOM = 4.0f;
-    private static final RenderType EDIT_OUTLINE=RenderType.create("just_enough_oritech_edit_area",
+    private static final RenderType EDIT_OUTLINE = RenderType.create("just_enough_oritech_edit_area",
             RenderSetup.builder(RenderPipelines.LINES.toBuilder()
-                    .withLocation(Identifier.fromNamespaceAndPath("just_enough_oritech","pipeline/edit_area"))
+                    .withLocation(Identifier.fromNamespaceAndPath("just_enough_oritech", "pipeline/edit_area"))
                     .withDepthStencilState(Optional.empty()).build()).createRenderSetup());
 
-    record EditArea(int x,int z,int width,int length,int y) {}
+    record EditArea(int x, int z, int width, int length, int y) {}
+
+    /**
+     * Optional 3D particle beam guide and animated particle packets for Accelerator previews.
+     * Each segment is {@code float[]{x0, z0, x1, z1}}; each particle is {@code float[]{x, z, argbBits}}.
+     */
+    record BeamOverlay(List<float[]> segments, List<float[]> particles) {}
 
     record State(int x0, int y0, int x1, int y1, float scale, ScreenRectangle scissorArea,
                  ScreenRectangle bounds, List<ReactorLayout.Placement> blocks, int width, int height,
                  int length, int layer, Quaternionf orientation,
-                 ReactorSimulation simulation, int maxHeat, EditArea editArea, boolean heatmap3d) implements PictureInPictureRenderState {}
+                 ReactorSimulation simulation, int maxHeat, EditArea editArea, boolean heatmap3d,
+                 boolean reactorShell, float centerX, float centerY, float centerZ,
+                 int minX, int maxX, int minZ, int maxZ,
+                 BeamOverlay beamOverlay) implements PictureInPictureRenderState {}
 
     AssemblyPreview(MultiBufferSource.BufferSource buffers) { super(buffers); }
 
@@ -85,8 +97,8 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
-    static List<ReactorLayout.Placement> shell(List<ReactorLayout.Placement> blocks,int width,int height,int length) {
-        return blocks.stream().filter(block -> ReactorLayout.onShell(block,width,height,length)).toList();
+    static List<ReactorLayout.Placement> shell(List<ReactorLayout.Placement> blocks, int width, int height, int length) {
+        return blocks.stream().filter(block -> ReactorLayout.onShell(block, width, height, length)).toList();
     }
 
     static List<ReactorLayout.Placement> heatmapCutaway(List<ReactorLayout.Placement> blocks, int width, int height, int length) {
@@ -100,51 +112,140 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                      int coreWidth, int coreHeight, int coreLength, int layer, ReactorSimulation simulation,
                      EditArea editArea, Quaternionf orientation, float zoom,
                      int x, int y, int width, int height, boolean heatmap3d) {
+        draw(graphics, blocks, coreWidth, coreHeight, coreLength, layer, simulation, editArea,
+                orientation, zoom, x, y, width, height, heatmap3d, true, null);
+    }
+
+    static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                     int dimWidth, int dimHeight, int dimLength, int layer, ReactorSimulation simulation,
+                     EditArea editArea, Quaternionf orientation, float zoom,
+                     int x, int y, int width, int height, boolean heatmap3d, boolean reactorShell) {
+        draw(graphics, blocks, dimWidth, dimHeight, dimLength, layer, simulation, editArea,
+                orientation, zoom, x, y, width, height, heatmap3d, reactorShell, null);
+    }
+
+    static void drawAccelerator(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                                int dimWidth, int dimLength, Quaternionf orientation, float zoom,
+                                int x, int y, int width, int height, BeamOverlay beamOverlay) {
+        draw(graphics, blocks, dimWidth, 1, dimLength, -1, null, null,
+                orientation, zoom, x, y, width, height, false, false, beamOverlay);
+    }
+
+    private static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                             int dimWidth, int dimHeight, int dimLength, int layer, ReactorSimulation simulation,
+                             EditArea editArea, Quaternionf orientation, float zoom,
+                             int x, int y, int width, int height, boolean heatmap3d, boolean reactorShell,
+                             BeamOverlay beamOverlay) {
         var pose = graphics.pose();
-        int left = Math.round(pose.m00()*x + pose.m20());
-        int top = Math.round(pose.m11()*y + pose.m21());
-        int right = Math.round(pose.m00()*(x+width) + pose.m20());
-        int bottom = Math.round(pose.m11()*(y+height) + pose.m21());
+        int left = Math.round(pose.m00() * x + pose.m20());
+        int top = Math.round(pose.m11() * y + pose.m21());
+        int right = Math.round(pose.m00() * (x + width) + pose.m20());
+        int bottom = Math.round(pose.m11() * (y + height) + pose.m21());
         var scissor = graphics.peekScissorStack();
         var bounds = PictureInPictureRenderState.getBounds(left, top, right, bottom, scissor);
         if (bounds == null) return;
-        double diag = layer >= 0
-                ? Math.hypot(coreWidth + 2.0, coreLength + 2.0) * 0.85
-                : Math.sqrt((coreWidth + 2.0) * (coreWidth + 2.0)
-                + (coreHeight + 2.0) * (coreHeight + 2.0)
-                + (coreLength + 2.0) * (coreLength + 2.0)) * 0.78;
-        float baseScale = (float) (Math.min(right - left - 8, bottom - top - 8) / Math.max(1.0, diag));
+
+        var rotCopy = orientation == null ? defaultOrientation() : new Quaternionf(orientation);
+
+        float baseScale;
+        float cx, cy, cz;
+        int minX = 0, maxX = Math.max(1, dimWidth);
+        int minZ = 0, maxZ = Math.max(1, dimLength);
+
+        if (!reactorShell && !blocks.isEmpty()) {
+            // Tight occupied bounding box + exact projected-bounds auto-framing for flat accelerators
+            int bx0 = Integer.MAX_VALUE, bx1 = Integer.MIN_VALUE;
+            int by0 = Integer.MAX_VALUE, by1 = Integer.MIN_VALUE;
+            int bz0 = Integer.MAX_VALUE, bz1 = Integer.MIN_VALUE;
+            for (var b : blocks) {
+                if (b.x() < bx0) bx0 = b.x();
+                if (b.x() + 1 > bx1) bx1 = b.x() + 1;
+                if (b.y() < by0) by0 = b.y();
+                if (b.y() + 1 > by1) by1 = b.y() + 1;
+                if (b.z() < bz0) bz0 = b.z();
+                if (b.z() + 1 > bz1) bz1 = b.z() + 1;
+            }
+            minX = bx0;
+            maxX = bx1;
+            minZ = bz0;
+            maxZ = bz1;
+            cx = (bx0 + bx1) * 0.5f;
+            cy = (by0 + by1) * 0.5f;
+            cz = (bz0 + bz1) * 0.5f;
+
+            float hx = (bx1 - bx0) * 0.5f + 0.12f;
+            float hy = (by1 - by0) * 0.5f + 0.08f;
+            float hz = (bz1 - bz0) * 0.5f + 0.12f;
+            float minPx = Float.POSITIVE_INFINITY, maxPx = Float.NEGATIVE_INFINITY;
+            float minPy = Float.POSITIVE_INFINITY, maxPy = Float.NEGATIVE_INFINITY;
+            var tmp = new Vector3f();
+            for (int sx = -1; sx <= 1; sx += 2) {
+                for (int sy = -1; sy <= 1; sy += 2) {
+                    for (int sz = -1; sz <= 1; sz += 2) {
+                        tmp.set(sx * hx, sy * hy, sz * hz);
+                        rotCopy.transform(tmp);
+                        if (tmp.x < minPx) minPx = tmp.x;
+                        if (tmp.x > maxPx) maxPx = tmp.x;
+                        if (tmp.y < minPy) minPy = tmp.y;
+                        if (tmp.y > maxPy) maxPy = tmp.y;
+                    }
+                }
+            }
+            float spanX = Math.max(1.5f, maxPx - minPx);
+            float spanY = Math.max(1.5f, maxPy - minPy);
+            float availW = Math.max(8f, (right - left) - 6f);
+            float availH = Math.max(8f, (bottom - top) - 6f);
+            baseScale = Math.min(availW / spanX, availH / spanY);
+        } else {
+            double pad = reactorShell ? 2.0 : 0.0;
+            double diag = layer >= 0
+                    ? Math.hypot(dimWidth + pad, dimLength + pad) * 0.85
+                    : Math.sqrt((dimWidth + pad) * (dimWidth + pad)
+                    + (dimHeight + pad) * (dimHeight + pad)
+                    + (dimLength + pad) * (dimLength + pad)) * 0.78;
+            baseScale = (float) (Math.min(right - left - 8, bottom - top - 8) / Math.max(1.0, diag));
+            cx = (float) (dimWidth + pad) / 2f;
+            cy = layer < 0 ? (float) (dimHeight + pad) / 2f : layer + 0.5f;
+            cz = (float) (dimLength + pad) / 2f;
+        }
+
         float scale = baseScale * clampZoom(zoom);
         if (scale <= 0) return;
         int maxHeat = Math.max(1, ClientRuntimeConfig.config().maxHeat());
-        var rotCopy = orientation == null ? defaultOrientation() : new Quaternionf(orientation);
         graphics.nextStratum();
         graphics.submitPictureInPictureRenderState(new State(left, top, right, bottom, scale, scissor, bounds,
-                blocks, coreWidth, coreHeight, coreLength, layer, rotCopy, simulation, maxHeat, editArea, heatmap3d));
+                blocks, dimWidth, dimHeight, dimLength, layer, rotCopy, simulation, maxHeat, editArea, heatmap3d,
+                reactorShell, cx, cy, cz, minX, maxX, minZ, maxZ, beamOverlay));
     }
 
-    static void draw(GuiGraphicsExtractor graphics,List<ReactorLayout.Placement> blocks,
-                     int coreWidth,int coreHeight,int coreLength,int layer,ReactorSimulation simulation,
-                     EditArea editArea,float pitch,float yaw,int x,int y,int width,int height) {
+    static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                     int coreWidth, int coreHeight, int coreLength, int layer, ReactorSimulation simulation,
+                     EditArea editArea, float pitch, float yaw, int x, int y, int width, int height) {
         draw(graphics, blocks, coreWidth, coreHeight, coreLength, layer, simulation, editArea,
                 new Quaternionf().rotateX(pitch).rotateY(yaw).normalize(), 1.0f, x, y, width, height, false);
     }
 
     @Override public Class<State> getRenderStateClass() { return State.class; }
     @Override protected float getTranslateY(int height, int guiScale) { return height / 2f; }
-    @Override protected String getTextureLabel() { return "Oritech reactor preview"; }
+    @Override protected String getTextureLabel() { return "Oritech assembly preview"; }
 
-    @Override protected void renderToTexture(State state, PoseStack pose) {
+    @Override
+    protected void renderToTexture(State state, PoseStack pose) {
         pose.mulPose(state.orientation());
-        pose.translate(-(state.width()+2)/2f,
-                state.layer() < 0 ? -(state.height()+2)/2f : -state.layer()-0.5f, -(state.length()+2)/2f);
+        pose.translate(-state.centerX(), -state.centerY(), -state.centerZ());
+
+        // Subtle recessed engineering baseplate under accelerators to ground 3D blocks and clarify spacing
+        if (!state.reactorShell() && !state.blocks().isEmpty()) {
+            drawAcceleratorFloor(pose.last().pose(), state);
+        }
+
         var models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
-        var cache = new HashMap<BlockState,List<BlockStateModelPart>>();
-        var blockStates=new HashMap<String,BlockState>();
-        var renderType=RenderTypes.entityCutout(TextureAtlas.LOCATION_BLOCKS);
+        var cache = new HashMap<BlockState, List<BlockStateModelPart>>();
+        var blocksById = new HashMap<String, net.minecraft.world.level.block.Block>();
+        var renderType = RenderTypes.entityCutout(TextureAtlas.LOCATION_BLOCKS);
         var output = bufferSource.getBuffer(renderType);
         var quadInstance = new QuadInstance();
-        var simulation=state.simulation();
+        var simulation = state.simulation();
         quadInstance.setLightCoords(LightCoordsUtil.FULL_BRIGHT);
         quadInstance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
         int stride = state.blocks().size() > 6_000
@@ -159,44 +260,47 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                     continue;
                 }
             }
-            var modelState=blockStates.computeIfAbsent(block.blockId(),
-                    id -> BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).defaultBlockState());
-            if (block.blockId().equals(ReactorLayout.CONTROLLER) || block.blockId().equals(ReactorLayout.ENERGY_PORT)) {
-                var facing=ReactorLayout.wallFacing(block,state.width());
-                if (modelState.hasProperty(BlockStateProperties.FACING)) modelState=modelState.setValue(BlockStateProperties.FACING,facing);
-                else if (modelState.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
-                    modelState=modelState.setValue(BlockStateProperties.HORIZONTAL_FACING,facing);
-            }
+            var rawBlock = blocksById.computeIfAbsent(block.blockId(),
+                    id -> BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)));
+            var modelState = com.justenoughoritech.printer.PlacementStates.resolveState(
+                    rawBlock, block, state.width(), state.reactorShell());
             var parts = cache.computeIfAbsent(modelState, blockState -> {
                 var baked = new java.util.ArrayList<BlockStateModelPart>();
-                models.get(blockState).collectParts(net.minecraft.util.RandomSource.create(42),baked);
+                models.get(blockState).collectParts(net.minecraft.util.RandomSource.create(42), baked);
                 return List.copyOf(baked);
             });
             pose.pushPose();
             pose.translate(block.x(), block.y(), block.z());
-            int thermalTint=0xFFFFFFFF;
+            int thermalTint = 0xFFFFFFFF;
             if (state.heatmap3d() && ReactorLayout.WALL.equals(block.blockId()) && block.y() == 0) {
                 thermalTint = 0xFF68707A;
             }
-            if ((state.layer()>=0 || state.heatmap3d()) && simulation!=null
-                    && block.x()>0 && block.x()<=state.width()
-                    && block.z()>0 && block.z()<=state.length()
-                    && (state.layer()>=0 || (block.y()>0 && block.y()<=state.height()))) {
-                var cell = simulation.cell(block.x()-1,block.z()-1);
-                if (cell!=null) {
+            if ((state.layer() >= 0 || state.heatmap3d()) && simulation != null
+                    && block.x() > 0 && block.x() <= state.width()
+                    && block.z() > 0 && block.z() <= state.length()
+                    && (state.layer() >= 0 || (block.y() > 0 && block.y() <= state.height()))) {
+                var cell = simulation.cell(block.x() - 1, block.z() - 1);
+                if (cell != null) {
                     int heatColor = state.heatmap3d() ? thermalColor(cell.heat, state.maxHeat()) : SimulatorWidget.heatColor(cell.heat);
-                    int r = ((heatColor>>16&255)*3 + 255)/4;
-                    int g = ((heatColor>>8&255)*3 + 255)/4;
-                    int b = ((heatColor&255)*3 + 255)/4;
-                    thermalTint=0xFF000000 | (r<<16) | (g<<8) | b;
+                    int r = ((heatColor >> 16 & 255) * 3 + 255) / 4;
+                    int g = ((heatColor >> 8 & 255) * 3 + 255) / 4;
+                    int b = ((heatColor & 255) * 3 + 255) / 4;
+                    thermalTint = 0xFF000000 | (r << 16) | (g << 8) | b;
                     if (heatBoxes != null && cell.part.kind() != ReactorParts.Kind.EMPTY) {
-                        heatBoxes.add(new int[]{block.x(), block.y(), block.z(), heatColor});
+                        heatBoxes.add(new int[]{ block.x(), block.y(), block.z(), heatColor });
                     }
                 }
             }
             for (var part : parts) {
-                quadInstance.setColor(thermalTint);
-                for (var quad : part.getQuads(null)) output.putBakedQuad(pose.last(),quad,quadInstance);
+                for (var quad : part.getQuads(null)) {
+                    if (!state.reactorShell()) {
+                        quadInstance.setColor(shadeQuad(quad));
+                        quadInstance.multiplyColor(thermalTint);
+                    } else {
+                        quadInstance.setColor(thermalTint);
+                    }
+                    output.putBakedQuad(pose.last(), quad, quadInstance);
+                }
                 for (var face : Direction.values()) {
                     quadInstance.setColor(switch (face) {
                         case UP -> 0xFFFFFFFF;
@@ -205,7 +309,7 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                         case NORTH, SOUTH -> 0xFFDADADA;
                     });
                     quadInstance.multiplyColor(thermalTint);
-                    for (var quad : part.getQuads(face)) output.putBakedQuad(pose.last(),quad,quadInstance);
+                    for (var quad : part.getQuads(face)) output.putBakedQuad(pose.last(), quad, quadInstance);
                 }
             }
             pose.popPose();
@@ -214,11 +318,131 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
             bufferSource.endBatch(renderType);
             drawHeatGlowBoxes(pose.last().pose(), heatBoxes);
         }
-        if (state.editArea()!=null) {
+        if (!state.reactorShell() && state.beamOverlay() != null) {
+            bufferSource.endBatch(renderType);
+            drawBeamOverlay(pose.last().pose(), state.beamOverlay());
+        }
+        if (state.editArea() != null) {
             // Draw after the model so the active editor area is visible through the casing.
             bufferSource.endBatch(renderType);
-            drawEditArea(pose.last(),state);
+            drawEditArea(pose.last(), state);
         }
+    }
+
+    /** Geometric face-normal studio shading so non-full custom models (45° rings, motors) have crisp 3D depth. */
+    private static int shadeQuad(BakedQuad quad) {
+        Vector3fc p0 = quad.position0();
+        Vector3fc p1 = quad.position1();
+        Vector3fc p2 = quad.position2();
+        float e1x = p1.x() - p0.x(), e1y = p1.y() - p0.y(), e1z = p1.z() - p0.z();
+        float e2x = p2.x() - p0.x(), e2y = p2.y() - p0.y(), e2z = p2.z() - p0.z();
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+        float lenSq = nx * nx + ny * ny + nz * nz;
+        if (lenSq < 1e-8f) {
+            var dir = quad.direction();
+            nx = dir.getStepX();
+            ny = dir.getStepY();
+            nz = dir.getStepZ();
+        } else {
+            float inv = (float) (1.0 / Math.sqrt(lenSq));
+            nx *= inv;
+            ny *= inv;
+            nz *= inv;
+        }
+        // Key light from upper-front-right (0.30, 0.86, 0.41) + subtle cool fill (-0.48, 0.28, -0.83)
+        float key = Math.max(0f, nx * 0.30f + ny * 0.86f + nz * 0.41f);
+        float fill = Math.max(0f, nx * -0.48f + ny * 0.28f + nz * -0.83f);
+        float brightness = Math.clamp(0.56f + 0.36f * key + 0.10f * fill, 0.50f, 1.0f);
+        int ch = Math.round(brightness * 255f);
+        return 0xFF000000 | (ch << 16) | (ch << 8) | ch;
+    }
+
+    private void drawAcceleratorFloor(Matrix4f mat, State state) {
+        int x0 = state.minX();
+        int x1 = state.maxX();
+        int z0 = state.minZ();
+        int z1 = state.maxZ();
+        int w = x1 - x0;
+        int l = z1 - z0;
+        if (w <= 0 || l <= 0) return;
+        var quads = bufferSource.getBuffer(RenderTypes.debugQuads());
+        float y = -0.02f;
+        // 4 non-overlapping outer border strips at same Y (zero depth Z-fighting)
+        float pad = 0.12f;
+        int rim = 0xFF2F3B4A;
+        quad(quads, mat, x0 - pad, y, z0 - pad, x0 - pad, y, z0, x1 + pad, y, z0, x1 + pad, y, z0 - pad, rim);
+        quad(quads, mat, x0 - pad, y, z1, x0 - pad, y, z1 + pad, x1 + pad, y, z1 + pad, x1 + pad, y, z1, rim);
+        quad(quads, mat, x0 - pad, y, z0, x0 - pad, y, z1, x0, y, z1, x0, y, z0, rim);
+        quad(quads, mat, x1, y, z0, x1, y, z1, x1 + pad, y, z1, x1 + pad, y, z0, rim);
+        // Dark checkerboard cells (stride up for huge accelerators to stay lightweight)
+        int step = (w * l > 400) ? 2 : 1;
+        for (int gz = z0; gz < z1; gz += step) {
+            int gzEnd = Math.min(z1, gz + step);
+            for (int gx = x0; gx < x1; gx += step) {
+                int gxEnd = Math.min(x1, gx + step);
+                int col = (((gx / step) + (gz / step)) & 1) == 0 ? 0xFF191E26 : 0xFF1E242E;
+                quad(quads, mat, gx, y, gz, gx, y, gzEnd, gxEnd, y, gzEnd, gxEnd, y, gz, col);
+            }
+        }
+        bufferSource.endBatch(RenderTypes.debugQuads());
+    }
+
+    private void drawBeamOverlay(Matrix4f mat, BeamOverlay overlay) {
+        var segments = overlay.segments();
+        var particles = overlay.particles();
+        if ((segments == null || segments.isEmpty()) && (particles == null || particles.isEmpty())) return;
+        var quads = bufferSource.getBuffer(RenderTypes.debugQuads());
+        if (segments != null) {
+            float yLow = 0.46f, yHigh = 0.54f, halfW = 0.042f;
+            int col = 0x7A4AE8FF;
+            for (float[] seg : segments) {
+                float x0 = seg[0], z0 = seg[1], x1 = seg[2], z1 = seg[3];
+                float dx = x1 - x0, dz = z1 - z0;
+                float len = (float) Math.hypot(dx, dz);
+                if (len < 0.05f) continue;
+                float px = -dz / len * halfW;
+                float pz = dx / len * halfW;
+                // Horizontal ribbon at center height
+                quad(quads, mat,
+                        x0 - px, yHigh, z0 - pz,
+                        x0 + px, yHigh, z0 + pz,
+                        x1 + px, yHigh, z1 + pz,
+                        x1 - px, yHigh, z1 - pz, col);
+                // Vertical core fin for visibility from low angles
+                quad(quads, mat,
+                        x0, yLow, z0,
+                        x0, yHigh, z0,
+                        x1, yHigh, z1,
+                        x1, yLow, z1, col);
+                quad(quads, mat,
+                        x1, yLow, z1,
+                        x1, yHigh, z1,
+                        x0, yHigh, z0,
+                        x0, yLow, z0, col);
+            }
+        }
+        if (particles != null) {
+            for (float[] p : particles) {
+                float px = p[0], pz = p[1];
+                int rgb = Float.floatToRawIntBits(p[2]) & 0x00FFFFFF;
+                drawBox(quads, mat, px, 0.50f, pz, 0.11f, 0xFF000000 | rgb);
+                drawBox(quads, mat, px, 0.50f, pz, 0.18f, 0x55000000 | rgb);
+            }
+        }
+        bufferSource.endBatch(RenderTypes.debugQuads());
+    }
+
+    private static void drawBox(VertexConsumer quads, Matrix4f mat, float cx, float cy, float cz, float r, int color) {
+        float x0 = cx - r, y0 = cy - r, z0 = cz - r;
+        float x1 = cx + r, y1 = cy + r, z1 = cz + r;
+        quad(quads, mat, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, color);
+        quad(quads, mat, x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1, color);
+        quad(quads, mat, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, color);
+        quad(quads, mat, x1, y0, z1, x1, y1, z1, x0, y1, z1, x0, y0, z1, color);
+        quad(quads, mat, x0, y0, z1, x0, y1, z1, x0, y1, z0, x0, y0, z0, color);
+        quad(quads, mat, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, color);
     }
 
     private static boolean isEdge(ReactorLayout.Placement b, State s) {
@@ -254,30 +478,30 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         out.addVertex(mat, x3, y3, z3).setColor(color);
     }
 
-    private void drawEditArea(PoseStack.Pose pose,State state) {
-        var window=Minecraft.getInstance().getWindow();
+    private void drawEditArea(PoseStack.Pose pose, State state) {
+        var window = Minecraft.getInstance().getWindow();
         // The line shader gets the main framebuffer size, while this preview uses a smaller target.
-        float widthRatio=(float)window.getGuiScaledWidth()/(state.x1()-state.x0());
-        float heightRatio=(float)window.getGuiScaledHeight()/(state.y1()-state.y0());
-        float thickness=window.getGuiScale()*Math.max(widthRatio,heightRatio);
-        var out=bufferSource.getBuffer(EDIT_OUTLINE);
-        outline(out,pose,state.editArea(),0xFF11271B,2.75f*thickness);
-        outline(out,pose,state.editArea(),0xFF62FF72,1.75f*thickness);
+        float widthRatio = (float) window.getGuiScaledWidth() / (state.x1() - state.x0());
+        float heightRatio = (float) window.getGuiScaledHeight() / (state.y1() - state.y0());
+        float thickness = window.getGuiScale() * Math.max(widthRatio, heightRatio);
+        var out = bufferSource.getBuffer(EDIT_OUTLINE);
+        outline(out, pose, state.editArea(), 0xFF11271B, 2.75f * thickness);
+        outline(out, pose, state.editArea(), 0xFF62FF72, 1.75f * thickness);
         bufferSource.endBatch(EDIT_OUTLINE);
     }
 
-    private static void outline(VertexConsumer out,PoseStack.Pose pose,EditArea area,int color,float thickness) {
-        int x=area.x(), endX=x+area.width(), z=area.z(), endZ=z+area.length(), y=area.y();
-        line(out,pose,x,y,z,endX,z,color,thickness);
-        line(out,pose,x,y,endZ,endX,endZ,color,thickness);
-        line(out,pose,x,y,z,x,endZ,color,thickness);
-        line(out,pose,endX,y,z,endX,endZ,color,thickness);
+    private static void outline(VertexConsumer out, PoseStack.Pose pose, EditArea area, int color, float thickness) {
+        int x = area.x(), endX = x + area.width(), z = area.z(), endZ = z + area.length(), y = area.y();
+        line(out, pose, x, y, z, endX, z, color, thickness);
+        line(out, pose, x, y, endZ, endX, endZ, color, thickness);
+        line(out, pose, x, y, z, x, endZ, color, thickness);
+        line(out, pose, endX, y, z, endX, endZ, color, thickness);
     }
 
-    private static void line(VertexConsumer out,PoseStack.Pose pose,int x,int y,int z,int endX,int endZ,
-                             int color,float thickness) {
-        int dx=Integer.signum(endX-x), dz=Integer.signum(endZ-z);
-        out.addVertex(pose,x,y,z).setColor(color).setNormal(pose,dx,0,dz).setLineWidth(thickness);
-        out.addVertex(pose,endX,y,endZ).setColor(color).setNormal(pose,dx,0,dz).setLineWidth(thickness);
+    private static void line(VertexConsumer out, PoseStack.Pose pose, int x, int y, int z, int endX, int endZ,
+                             int color, float thickness) {
+        int dx = Integer.signum(endX - x), dz = Integer.signum(endZ - z);
+        out.addVertex(pose, x, y, z).setColor(color).setNormal(pose, dx, 0, dz).setLineWidth(thickness);
+        out.addVertex(pose, endX, y, endZ).setColor(color).setNormal(pose, dx, 0, dz).setLineWidth(thickness);
     }
 }

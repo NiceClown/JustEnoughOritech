@@ -39,7 +39,7 @@ final class BlueprintBenchScreen extends AbstractContainerScreen<BlueprintBenchM
     private boolean rotating;
     private EditBox nameBox;
     private OritechButton anchorBtn;
-    private ReactorLayout previewLayout;
+    private com.justenoughoritech.printer.BuildableLayout previewLayout;
     private List<ReactorLayout.Placement> previewShell = List.of();
 
     BlueprintBenchScreen(BlueprintBenchMenu menu, Inventory inventory, Component title) {
@@ -79,12 +79,13 @@ final class BlueprintBenchScreen extends AbstractContainerScreen<BlueprintBenchM
                 null,
                 b -> {
                     onClose();
-                    JEIPlugin.openSimulator();
+                    if (menu.data().layout().isAccelerator()) JEIPlugin.openAcceleratorSimulator();
+                    else JEIPlugin.openSimulator();
                 }));
 
         int max = Math.min(PrinterLayout.LIMIT, ClientRuntimeConfig.config().maxSize());
-        previewLayout = menu.data().layout().resolve(max);
-        previewShell = previewLayout == null ? List.of() : previewLayout.shellPlacements(Rotation.NONE, Mirror.NONE);
+        previewLayout = menu.data().layout().resolveBuildable(max);
+        previewShell = previewLayout == null ? List.of() : previewLayout.previewPlacements(Rotation.NONE, Mirror.NONE);
     }
 
     private Optional<BlueprintData.Anchor> activeAnchor() {
@@ -95,10 +96,11 @@ final class BlueprintBenchScreen extends AbstractContainerScreen<BlueprintBenchM
         if (activeAnchor().isPresent()) {
             ProjectionController.clearLockedAnchor();
             var data = menu.data();
-            ClientPacketDistributor.sendToServer(new OpenBlueprintBenchRequest(data.layout(), Optional.empty(), WB.blueprintName));
+            ClientPacketDistributor.sendToServer(new OpenBlueprintBenchRequest(data.layout(), Optional.empty(), data.name()));
         } else {
             onClose();
-            ProjectionController.begin();
+            if (menu.data().layout().isAccelerator()) ProjectionController.beginAccelerator();
+            else ProjectionController.begin();
         }
     }
 
@@ -167,14 +169,16 @@ final class BlueprintBenchScreen extends AbstractContainerScreen<BlueprintBenchM
         line(graphics, playerInventoryTitle, 12, 138, 162, OritechTheme.TEXT_DARK_MUTED);
 
         var pl = menu.data().layout();
-        line(graphics, tr("blueprint_size", pl.width(), pl.length(), pl.height(), pl.ports()),
-                MODEL_X, 24, MODEL_W, OritechTheme.TEXT_DARK);
+        Component sizeLabel = pl.isAccelerator()
+                ? tr("accel.blueprint_size", pl.width(), pl.length(), com.justenoughoritech.printer.ReactorBlueprintItem.Stats.totalBlocks(pl))
+                : tr("blueprint_size", pl.width(), pl.length(), pl.height(), pl.ports());
+        line(graphics, sizeLabel, MODEL_X, 24, MODEL_W, OritechTheme.TEXT_DARK);
 
         if (previewLayout != null) {
             AssemblyPreview.draw(graphics, previewShell,
                     previewLayout.width(), previewLayout.height(), previewLayout.length(),
                     -1, null, null, orientation, zoom,
-                    MODEL_X + 1, MODEL_Y + 1, MODEL_W - 2, MODEL_H - 2, false);
+                    MODEL_X + 1, MODEL_Y + 1, MODEL_W - 2, MODEL_H - 2, false, !previewLayout.isAccelerator());
         }
         textViewport.paragraph(graphics, font, tr("blueprint_bench_tip"), MODEL_X, 181, MODEL_W, 2, OritechTheme.TEXT_DARK_MUTED);
     }

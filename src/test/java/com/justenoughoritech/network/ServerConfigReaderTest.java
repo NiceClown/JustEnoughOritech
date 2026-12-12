@@ -302,8 +302,22 @@ class ServerConfigReaderTest {
                 ServerConfigReader.validate(minValid, fuels, List.of(), false, false));
         assertEquals("gui.just_enough_oritech.missing_blocks",
                 ServerConfigReader.validate(minValid, fuels, coolants, false, false));
-        assertEquals("gui.just_enough_oritech.physics_changed",
+        assertEquals("gui.just_enough_oritech.physics_unverified",
                 ServerConfigReader.validate(minValid, fuels, coolants, true, false));
+
+        // Soft UNVERIFIED: physics hash changed keeps compatible=true while marking reactorPhysicsVerified=false!
+        ReactorConfigPayload unverified = ServerConfigReader.buildPayload(
+                "2.0.0-exp99", minValid, fuels, coolants, true, false);
+        assertTrue(unverified.compatible(), "Unverified physics hash must NOT hard-block simulation");
+        assertFalse(unverified.reactorPhysicsVerified());
+        assertEquals("gui.just_enough_oritech.physics_unverified", unverified.compatibilityIssue());
+
+        // Missing API still hard-blocks with compatible=false!
+        ReactorConfigPayload missingApi = ServerConfigReader.buildPayload(
+                "3.0.0", minValid, fuels, coolants, true, PhysicsCompatibility.Status.MISSING_API,
+                new ServerConfigReader.AcceleratorSnapshot(false, false, "", com.justenoughoritech.accel.AcceleratorConfig.DEFAULT, List.of()));
+        assertFalse(missingApi.compatible());
+        assertEquals("gui.just_enough_oritech.missing_data", missingApi.compatibilityIssue());
     }
 
     @Test

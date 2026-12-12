@@ -258,6 +258,7 @@ class ReactorConfigPayloadTest {
     private static void writeHeader(RegistryFriendlyByteBuf buf) {
         buf.writeUtf("2.0.0-exp14", 64);
         buf.writeBoolean(true);
+        buf.writeBoolean(true); // reactorPhysicsVerified
         buf.writeVarInt(64);
         buf.writeVarInt(128);
         buf.writeVarInt(16);

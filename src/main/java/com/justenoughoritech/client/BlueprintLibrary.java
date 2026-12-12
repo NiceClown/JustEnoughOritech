@@ -137,6 +137,37 @@ public final class BlueprintLibrary {
         return List.copyOf(out);
     }
 
+    /** Built-in Particle Accelerator presets dynamically tuned to the active server {@code AcceleratorConfig}. */
+    public static List<Entry> acceleratorPresets(com.justenoughoritech.accel.AcceleratorConfig config) {
+        var cfg = config == null ? com.justenoughoritech.accel.AcceleratorConfig.DEFAULT : config;
+        var out = new ArrayList<Entry>();
+        addAccelPreset(out, "Compact 500J Collider",
+                com.justenoughoritech.accel.AcceleratorDesigner.Request.compactCollider(500), cfg);
+        addAccelPreset(out, "Balanced 2500J Collider",
+                new com.justenoughoritech.accel.AcceleratorDesigner.Request(
+                        com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.COLLISION_RECIPE, 2500,
+                        com.justenoughoritech.accel.AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
+                        0, 0, 0, 64, com.justenoughoritech.accel.AcceleratorDesigner.Priority.BALANCED, true, false), cfg);
+        addAccelPreset(out, "High-Energy 5000J Collider",
+                new com.justenoughoritech.accel.AcceleratorDesigner.Request(
+                        com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.COLLISION_RECIPE, 5000,
+                        com.justenoughoritech.accel.AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
+                        0, 0, 0, 64, com.justenoughoritech.accel.AcceleratorDesigner.Priority.BALANCED, true, true), cfg);
+        addAccelPreset(out, "Black Hole 15000 Ejector",
+                com.justenoughoritech.accel.AcceleratorDesigner.Request.switchEjector(
+                        com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.BLACK_HOLE, cfg.blackHoleSpeed(), true), cfg);
+        return List.copyOf(out);
+    }
+
+    private static void addAccelPreset(List<Entry> out, String name,
+                                       com.justenoughoritech.accel.AcceleratorDesigner.Request req,
+                                       com.justenoughoritech.accel.AcceleratorConfig cfg) {
+        var res = com.justenoughoritech.accel.AcceleratorDesigner.design(req, cfg);
+        if (res != null && res.layout() != null && res.layout().validationErrors().isEmpty()) {
+            out.add(new Entry(name, PrinterLayout.from(res.layout()), true));
+        }
+    }
+
     private static ReactorParts.Part firstKind(List<ReactorParts.Part> parts, ReactorParts.Kind kind, int rodCount) {
         return parts.stream()
                 .filter(p -> p.kind() == kind && (rodCount == 0 || p.rodCount() == rodCount))

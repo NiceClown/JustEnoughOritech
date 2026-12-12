@@ -1,8 +1,13 @@
 package com.justenoughoritech.client;
 
+import com.justenoughoritech.accel.AcceleratorLayout;
+import com.justenoughoritech.accel.AcceleratorParts;
 import com.justenoughoritech.compat.jei.JEIPlugin;
 import com.justenoughoritech.printer.BlueprintData;
+import com.justenoughoritech.printer.BuildableLayout;
 import com.justenoughoritech.printer.BuildInspection;
+import com.justenoughoritech.printer.GhostOrientRequest;
+import com.justenoughoritech.printer.PlacementStates;
 import com.justenoughoritech.printer.PrinterContent;
 import com.justenoughoritech.printer.PrinterControlRequest;
 import com.justenoughoritech.printer.PrinterEntity;
@@ -33,12 +38,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
@@ -54,9 +59,11 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.IntPredicate;
 
 import static com.justenoughoritech.client.SimulatorWidget.tr;
@@ -66,10 +73,13 @@ public final class ProjectionController {
     private static RenderType projectionLines;
     private static final int GHOST_LIMIT = 4_096;
     private static final int OUTLINE_LIMIT = 12_000;
+    private static final double ASSIST_RANGE = 10.0;
 
     private record GhostBlock(ReactorLayout.Placement placement, BlockState state, int alphaTint, double distSq) {}
+
     private static KeyMapping lockKey, cancelKey, rotateKey, openKey, sliceKey;
     private static boolean active, locked;
+    private static boolean manualAcceleratorMode;
     private static BlockHitResult lockedHit;
     private static BlockPos lockedOrigin;
     private static BlueprintData activeBlueprint;
@@ -79,8 +89,8 @@ public final class ProjectionController {
     private static ClientLevel world;
     private static PrinterEntity printer;
     private static PrinterEntity aimTarget;
-    private static ReactorLayout preview;
-    private static ReactorLayout lastActiveLayout;
+    private static BuildableLayout preview;
+    private static BuildableLayout lastActiveLayout;
     private static List<ReactorLayout.Placement> placements = List.of();
     private static int revision = -1;
     private static boolean migratedKeys;
@@ -92,7 +102,7 @@ public final class ProjectionController {
     private static int sliceRemaining = -1;
     private static boolean sliceAllowAutoAdvance;
     private static List<ReactorLayout.Placement> sliceCache = List.of();
-    private static ReactorLayout sliceCacheLayout;
+    private static BuildableLayout sliceCacheLayout;
     private static int sliceCacheRevision = -1;
     private static int sliceCacheY = -1;
     private static Rotation sliceCacheRotation;
@@ -100,6 +110,13 @@ public final class ProjectionController {
     private static PrinterLayout lastStatsLayout;
     private static int lastStatsRfPerPulse = -1;
     private static Component lastStatsComponent;
+
+    // Ghost placement auto-orient tracking (only fires on transition empty -> newly placed matching block)
+    private static final Set<BlockPos> observedPresentBlocks = new HashSet<>();
+    private static BlockPos lastAssistAnchor;
+    private static Rotation lastAssistRotation;
+    private static BuildableLayout lastAssistLayout;
+    private static int lastAssistRevision = -1;
 
     private ProjectionController() {}
 
@@ -143,6 +160,17 @@ public final class ProjectionController {
 
     private static Component blueprintStatsTooltip(PrinterLayout layout) {
         if (layout == null) return null;
+        if (layout.isAccelerator()) {
+            var resolved = layout.resolveAcceleratorDraft();
+            if (resolved == null) {
+                return tr("blueprint_stats_blocks", ReactorBlueprintItem.Stats.totalBlocks(layout))
+                        .copy().withStyle(ChatFormatting.GOLD);
+            }
+            return tr("accel.blueprint_stats",
+                    resolved.count(AcceleratorParts.Kind.MOTOR),
+                    resolved.count(AcceleratorParts.Kind.CONTROLLER),
+                    resolved.totalBlocks()).copy().withStyle(ChatFormatting.GOLD);
+        }
         int rfPerPulse = ClientRuntimeConfig.config().rfPerPulse();
         if (rfPerPulse == lastStatsRfPerPulse && layout.equals(lastStatsLayout) && lastStatsComponent != null) {
             return lastStatsComponent;
@@ -168,6 +196,38 @@ public final class ProjectionController {
         if (mc.level == null || stack == null) return;
         var data = stack.get(PrinterContent.BLUEPRINT_DATA.get());
         if (data == null) return;
+
+        if (data.layout().isAccelerator()) {
+            var resolved = data.layout().resolveAccelerator();
+            if (resolved == null) resolved = data.layout().resolveAcceleratorDraft();
+            if (resolved == null) {
+                if (mc.gui != null) mc.gui.setOverlayMessage(tr("printer_invalid"), false);
+                return;
+            }
+            if (sneaking) {
+                AcceleratorWorkbench.INSTANCE.loadBlueprint(data.name(), resolved);
+                JEIPlugin.openAcceleratorSimulator();
+                return;
+            }
+            if (isPreviewingBlueprint(data)) {
+                clear();
+                return;
+            }
+            AcceleratorWorkbench.INSTANCE.loadBlueprint(data.name(), resolved);
+            var anchorOpt = data.anchor();
+            if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().identifier())) {
+                var anchor = anchorOpt.get();
+                beginAnchored(anchor.origin(), anchor.rotation(), data, true);
+            } else {
+                begin(false, true);
+                if (active) {
+                    activeBlueprint = data;
+                    if (anchorOpt.isPresent()) rotation = anchorOpt.get().rotation();
+                }
+            }
+            return;
+        }
+
         int limit = Math.min(PrinterLayout.LIMIT, ClientRuntimeConfig.config().maxSize());
         var resolved = data.layout().resolve(limit);
         if (resolved == null) resolved = data.layout().resolveDraft(limit);
@@ -188,9 +248,9 @@ public final class ProjectionController {
         var anchorOpt = data.anchor();
         if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().identifier())) {
             var anchor = anchorOpt.get();
-            beginAnchored(anchor.origin(), anchor.rotation(), data);
+            beginAnchored(anchor.origin(), anchor.rotation(), data, false);
         } else {
-            begin(false);
+            begin(false, false);
             if (active) {
                 activeBlueprint = data;
                 if (anchorOpt.isPresent()) rotation = anchorOpt.get().rotation();
@@ -202,14 +262,15 @@ public final class ProjectionController {
         return active && printer == null && aimTarget == null && data != null && data.equals(activeBlueprint);
     }
 
-    private static void beginAnchored(BlockPos origin, Rotation rot, BlueprintData blueprint) {
-        begin(false);
+    public static void beginAnchored(BlockPos origin, Rotation rot, BlueprintData blueprint, boolean accelerator) {
+        begin(false, accelerator);
         if (!active) return;
         locked = true;
         lockedHit = null;
         lockedOrigin = origin.immutable();
         rotation = rot == null ? Rotation.NONE : rot;
         activeBlueprint = blueprint;
+        resetAssistTracking();
     }
 
     private static KeyMapping register(RegisterKeyMappingsEvent event, String name, int key, KeyMapping.Category category) {
@@ -219,14 +280,19 @@ public final class ProjectionController {
     }
 
     public static void begin() {
-        begin(true);
+        begin(true, false);
     }
 
-    private static void begin(boolean closeScreen) {
+    public static void beginAccelerator() {
+        begin(true, true);
+    }
+
+    private static void begin(boolean closeScreen, boolean accelerator) {
         var client = Minecraft.getInstance();
         if (client.level == null) return;
         world = client.level;
         active = true;
+        manualAcceleratorMode = accelerator;
         locked = false;
         lockedHit = null;
         lockedOrigin = null;
@@ -239,6 +305,7 @@ public final class ProjectionController {
         previewMirror = null;
         manualInspection = null;
         resetSliceState();
+        resetAssistTracking();
         drainKey(lockKey);
         drainKey(cancelKey);
         drainKey(rotateKey);
@@ -248,7 +315,7 @@ public final class ProjectionController {
 
     static void beginPrinterAim(PrinterEntity target) {
         if (target == null || target.layout() == null) return;
-        begin(true);
+        begin(true, target.layout().isAccelerator());
         if (!active) return;
         aimTarget = target;
         rotation = target.rotation();
@@ -260,10 +327,11 @@ public final class ProjectionController {
     }
 
     static void previewPrinter(PrinterEntity source) {
-        begin(false);
+        begin(false, source != null && source.layout() != null && source.layout().isAccelerator());
         if (!active) return;
         printer = source;
         locked = true;
+        resetAssistTracking();
     }
 
     static boolean isPreviewingPrinter(PrinterEntity source) {
@@ -283,13 +351,20 @@ public final class ProjectionController {
     }
 
     public static Optional<BlueprintData.Anchor> lockedAnchor() {
-        if (!active || !locked || printer != null || aimTarget != null || world == null)
+        return lockedAnchorFor(false);
+    }
+
+    public static Optional<BlueprintData.Anchor> lockedAnchorFor(boolean accelerator) {
+        if (!active || !locked || printer != null || aimTarget != null || world == null
+                || manualAcceleratorMode != accelerator) {
             return Optional.empty();
+        }
+        BuildableLayout layout = accelerator ? AcceleratorWorkbench.INSTANCE.layout : Workbench.INSTANCE.layout;
         BlockPos origin;
         if (lockedOrigin != null) {
             origin = lockedOrigin;
         } else if (lockedHit != null) {
-            origin = Workbench.INSTANCE.layout.buildOrigin(
+            origin = layout.buildOrigin(
                     lockedHit.getBlockPos().relative(lockedHit.getDirection()),
                     lockedHit.getDirection(),
                     rotation);
@@ -308,7 +383,7 @@ public final class ProjectionController {
         return target instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit : null;
     }
 
-    private static BlockPos manualOrigin(ReactorLayout layout) {
+    private static BlockPos manualOrigin(BuildableLayout layout) {
         if (locked && lockedOrigin != null) return lockedOrigin;
         var hit = locked ? lockedHit : aimedFace();
         return hit == null ? null : layout.buildOrigin(hit.getBlockPos().relative(hit.getDirection()), hit.getDirection(), rotation);
@@ -363,10 +438,20 @@ public final class ProjectionController {
         lockedOrigin = null;
         lockedHit = hit;
         locked = true;
+        resetAssistTracking();
     }
 
     private static void rotate() {
         rotation = rotation.getRotated(Rotation.CLOCKWISE_90);
+        resetAssistTracking();
+    }
+
+    private static void resetAssistTracking() {
+        observedPresentBlocks.clear();
+        lastAssistAnchor = null;
+        lastAssistRotation = null;
+        lastAssistLayout = null;
+        lastAssistRevision = -1;
     }
 
     private static void resetSliceState() {
@@ -388,14 +473,14 @@ public final class ProjectionController {
 
     private static void toggleSlice() {
         var selected = activeLayout();
-        if (selected == null) return;
+        if (selected == null || selected.outerHeight() <= 1) return;
         if (sliceMode) {
             resetSliceState();
             return;
         }
         if (printer == null) refreshManualPlacements();
         sliceMode = true;
-        int maxLayer = selected.height() + 1;
+        int maxLayer = selected.outerHeight() - 1;
         var anchor = activeAnchor(selected);
         var rot = activeRotation();
         var mir = activeMirror();
@@ -416,7 +501,7 @@ public final class ProjectionController {
     private static void stepSlice(int delta) {
         var selected = activeLayout();
         if (!sliceMode || selected == null) return;
-        int maxLayer = selected.height() + 1;
+        int maxLayer = selected.outerHeight() - 1;
         int next = clampSlice(sliceY + delta, maxLayer);
         if (next == sliceY) return;
         sliceY = next;
@@ -433,8 +518,9 @@ public final class ProjectionController {
         }
     }
 
-    private static void clear() {
+    public static void clear() {
         active = locked = false;
+        manualAcceleratorMode = false;
         lockedHit = null;
         lockedOrigin = null;
         activeBlueprint = null;
@@ -450,6 +536,7 @@ public final class ProjectionController {
         finishedInspection = false;
         nextInspection = 0;
         resetSliceState();
+        resetAssistTracking();
     }
 
     /** Drop every preview derived from the previous server session, e.g. on disconnect. */
@@ -475,7 +562,10 @@ public final class ProjectionController {
                 client.options.save();
             }
         }
-        if (openKey != null && openKey.consumeClick() && client.level != null) JEIPlugin.openSimulator();
+        if (openKey != null && openKey.consumeClick() && client.level != null) {
+            if (active && manualAcceleratorMode) JEIPlugin.openAcceleratorSimulator();
+            else JEIPlugin.openSimulator();
+        }
         boolean requestedRotation = rotateKey != null && rotateKey.consumeClick();
         if (!active) return;
         if (client.level != world
@@ -484,35 +574,43 @@ public final class ProjectionController {
             clear();
             return;
         }
-        // Also accepts programmatic clicks from other integrations.
         if (cancelKey != null && cancelKey.consumeClick()) clear();
         if (active && printer == null && lockKey != null && lockKey.consumeClick()) lock();
         if (active && printer == null && !locked && client.screen == null && requestedRotation) rotate();
         if (active && client.screen == null && sliceKey != null && sliceKey.consumeClick()) toggleSlice();
         if (active && printer == null) inspectManual(client.level);
+
         var selected = active ? activeLayout() : null;
         if (active && selected != null) {
-            if (lastActiveLayout != null && selected != lastActiveLayout) resetSliceState();
+            if (lastActiveLayout != null && selected != lastActiveLayout) {
+                resetSliceState();
+                resetAssistTracking();
+            }
             lastActiveLayout = selected;
-            if (sliceMode) syncSlice(client.level, selected, activeAnchor(selected));
+            var anchor = activeAnchor(selected);
+            if (sliceMode) syncSlice(client.level, selected, anchor);
+            if ((locked || printer != null) && anchor != null && client.player != null) {
+                checkGhostPlacementAssist(client.level, client.player, selected, anchor, activeRotation(), activeBlocks());
+            }
         }
+
         if (active && client.screen == null && client.gui != null && lockKey != null && cancelKey != null && rotateKey != null) {
             if (sliceMode && selected != null && sliceKey != null) {
                 client.gui.setOverlayMessage(tr("projection_slice_hud",
-                        sliceY + 1, selected.height() + 2, Math.max(0, sliceRemaining),
+                        sliceY + 1, selected.outerHeight(), Math.max(0, sliceRemaining),
                         sliceKey.getTranslatedKeyMessage(), cancelKey.getTranslatedKeyMessage()), false);
             } else if (!locked) {
                 var msg = tr("aim", rotateKey.getTranslatedKeyMessage(),
                         lockKey.getTranslatedKeyMessage(), cancelKey.getTranslatedKeyMessage());
-                if (sliceKey != null) {
+                if (sliceKey != null && selected != null && selected.outerHeight() > 1) {
                     msg = msg.copy().append(Component.literal(" | "))
                             .append(tr("projection_slice_hint", sliceKey.getTranslatedKeyMessage()));
                 }
                 client.gui.setOverlayMessage(msg, false);
             } else if (printer == null && openKey != null) {
-                var msg = tr("aim_locked",
+                var msg = tr(selected != null && selected.isAccelerator() ? "accel.aim_locked_assist" : "aim_locked",
                         openKey.getTranslatedKeyMessage(), cancelKey.getTranslatedKeyMessage());
-                if (sliceKey != null) {
+                if (sliceKey != null && selected != null && selected.outerHeight() > 1) {
                     msg = msg.copy().append(Component.literal(" | "))
                             .append(tr("projection_slice_hint", sliceKey.getTranslatedKeyMessage()));
                 }
@@ -521,11 +619,77 @@ public final class ProjectionController {
         }
     }
 
-    private static ReactorLayout activeLayout() {
+    /**
+     * Detects newly placed matching blocks inside active ghost cells within player reach and sends
+     * {@link GhostOrientRequest} once per placement transition so angles/bends are auto-applied.
+     */
+    public static int checkGhostPlacementAssist(ClientLevel level, Player player, BuildableLayout selected,
+                                                BlockPos anchor, Rotation rot, List<ReactorLayout.Placement> blocks) {
+        if (level == null || player == null || selected == null || anchor == null || blocks == null || blocks.isEmpty()) {
+            return 0;
+        }
+        int curRev = printer != null ? 0 : revision;
+        boolean initialSeed = !anchor.equals(lastAssistAnchor)
+                || rot != lastAssistRotation
+                || selected != lastAssistLayout
+                || curRev != lastAssistRevision;
+        if (initialSeed) {
+            observedPresentBlocks.clear();
+            lastAssistAnchor = anchor.immutable();
+            lastAssistRotation = rot;
+            lastAssistLayout = selected;
+            lastAssistRevision = curRev;
+        }
+
+        int sent = 0;
+        var blockCache = new HashMap<String, Block>();
+        double rangeSq = ASSIST_RANGE * ASSIST_RANGE;
+        double px = player.getX(), py = player.getY(), pz = player.getZ();
+
+        for (var plan : blocks) {
+            if (plan.properties().isEmpty() && !selected.isAccelerator()) continue;
+            if (!PlacementStates.isOrientableBlock(plan.blockId())) continue;
+            int wx = anchor.getX() + plan.x();
+            int wy = anchor.getY() + plan.y();
+            int wz = anchor.getZ() + plan.z();
+            double dx = (wx + 0.5) - px, dy = (wy + 0.5) - py, dz = (wz + 0.5) - pz;
+            if (!initialSeed && dx * dx + dy * dy + dz * dz > rangeSq) continue;
+
+            BlockPos worldPos = new BlockPos(wx, wy, wz);
+            if (!level.hasChunkAt(worldPos)) continue;
+
+            Block expected = blockCache.computeIfAbsent(plan.blockId(), id -> {
+                Identifier parsed = Identifier.tryParse(id);
+                return parsed == null || !BuiltInRegistries.BLOCK.containsKey(parsed)
+                        ? null : BuiltInRegistries.BLOCK.getValue(parsed);
+            });
+            if (expected == null) continue;
+
+            BlockState current = level.getBlockState(worldPos);
+            if (!current.is(expected)) {
+                observedPresentBlocks.remove(worldPos);
+                continue;
+            }
+            if (initialSeed) {
+                observedPresentBlocks.add(worldPos);
+                continue;
+            }
+            if (observedPresentBlocks.add(worldPos)) {
+                Map<String, String> targetProps = plan.properties();
+                if (!targetProps.isEmpty() && !PlacementStates.matchesWorldState(current, expected, plan)) {
+                    ClientPacketDistributor.sendToServer(new GhostOrientRequest(worldPos, plan.blockId(), targetProps));
+                    sent++;
+                }
+            }
+        }
+        return sent;
+    }
+
+    private static BuildableLayout activeLayout() {
         return printer != null ? printer.layout() : manualLayout();
     }
 
-    private static BlockPos activeAnchor(ReactorLayout selected) {
+    private static BlockPos activeAnchor(BuildableLayout selected) {
         return printer != null ? printer.anchor() : manualOrigin(selected);
     }
 
@@ -541,8 +705,9 @@ public final class ProjectionController {
         return printer != null ? printer.placements() : placements;
     }
 
-    private static ReactorLayout manualLayout() {
-        return aimTarget != null ? aimTarget.layout() : Workbench.INSTANCE.layout;
+    private static BuildableLayout manualLayout() {
+        if (aimTarget != null) return aimTarget.layout();
+        return manualAcceleratorMode ? AcceleratorWorkbench.INSTANCE.layout : Workbench.INSTANCE.layout;
     }
 
     private static Mirror manualMirror() {
@@ -575,7 +740,8 @@ public final class ProjectionController {
     private static void refreshManualPlacements() {
         var layout = manualLayout();
         var mirror = manualMirror();
-        int rev = aimTarget != null ? 0 : Workbench.INSTANCE.revision();
+        int rev = aimTarget != null ? 0
+                : (manualAcceleratorMode ? AcceleratorWorkbench.INSTANCE.revision() : Workbench.INSTANCE.revision());
         if (preview == layout && revision == rev && previewRotation == rotation && previewMirror == mirror) return;
         boolean layoutChanged = preview != null && (preview != layout || revision != rev);
         preview = layout;
@@ -585,19 +751,20 @@ public final class ProjectionController {
         if (layoutChanged) {
             activeBlueprint = null;
             resetSliceState();
+            resetAssistTracking();
         } else {
             invalidateSliceCache();
         }
         if (layout == null) {
             placements = List.of();
         } else {
-            long outerVol = (long) (layout.width() + 2) * (layout.height() + 2) * (layout.length() + 2);
+            long outerVol = (long) layout.outerWidth(rotation) * layout.outerHeight() * layout.outerLength(rotation);
             placements = outerVol > OUTLINE_LIMIT ? List.of() : layout.placements(rotation, mirror);
         }
         manualInspection = null;
     }
 
-    private static List<ReactorLayout.Placement> slicePlacementsFor(ReactorLayout selected,
+    private static List<ReactorLayout.Placement> slicePlacementsFor(BuildableLayout selected,
                                                                     List<ReactorLayout.Placement> blocks,
                                                                     int targetY, Rotation rot, Mirror mir) {
         int rev = printer != null ? 0 : revision;
@@ -613,7 +780,7 @@ public final class ProjectionController {
             }
             result = List.copyOf(filtered);
         } else {
-            long layerArea = (long) (selected.width() + 2) * (selected.length() + 2);
+            long layerArea = (long) selected.outerWidth(rot) * selected.outerLength(rot);
             result = layerArea > OUTLINE_LIMIT ? List.of() : selected.layerPlacements(targetY, rot, mir);
         }
         sliceCacheLayout = selected;
@@ -634,10 +801,10 @@ public final class ProjectionController {
         });
         if (expected == null) return false;
         if (!level.hasChunkAt(cursor)) return true;
-        return !level.getBlockState(cursor).is(expected);
+        return !PlacementStates.matchesWorldState(level.getBlockState(cursor), expected, block);
     }
 
-    private static boolean hasMissingOnLayer(ClientLevel level, BlockPos anchor, ReactorLayout selected,
+    private static boolean hasMissingOnLayer(ClientLevel level, BlockPos anchor, BuildableLayout selected,
                                              List<ReactorLayout.Placement> blocks, int targetY,
                                              Rotation rot, Mirror mir, Map<String, Block> blockCache) {
         var cursor = new BlockPos.MutableBlockPos();
@@ -647,7 +814,7 @@ public final class ProjectionController {
             }
             return false;
         }
-        long layerArea = (long) (selected.width() + 2) * (selected.length() + 2);
+        long layerArea = (long) selected.outerWidth(rot) * selected.outerLength(rot);
         if (layerArea > OUTLINE_LIMIT) return false;
         for (var block : selected.layerPlacements(targetY, rot, mir)) {
             if (isMissingAt(level, anchor, block, cursor, blockCache)) return true;
@@ -655,7 +822,7 @@ public final class ProjectionController {
         return false;
     }
 
-    private static int countMissingOnLayer(ClientLevel level, BlockPos anchor, ReactorLayout selected,
+    private static int countMissingOnLayer(ClientLevel level, BlockPos anchor, BuildableLayout selected,
                                            List<ReactorLayout.Placement> blocks, int targetY,
                                            Rotation rot, Mirror mir, Map<String, Block> blockCache) {
         var cursor = new BlockPos.MutableBlockPos();
@@ -666,8 +833,8 @@ public final class ProjectionController {
         return missing;
     }
 
-    private static void syncSlice(ClientLevel level, ReactorLayout selected, BlockPos anchor) {
-        int maxLayer = selected.height() + 1;
+    private static void syncSlice(ClientLevel level, BuildableLayout selected, BlockPos anchor) {
+        int maxLayer = selected.outerHeight() - 1;
         sliceY = clampSlice(sliceY, maxLayer);
         var rot = activeRotation();
         var mir = activeMirror();
@@ -708,7 +875,10 @@ public final class ProjectionController {
         if (!active || world == null || Minecraft.getInstance().level != world) return;
         var selected = activeLayout();
         if (selected == null) return;
-        if (lastActiveLayout != null && selected != lastActiveLayout) resetSliceState();
+        if (lastActiveLayout != null && selected != lastActiveLayout) {
+            resetSliceState();
+            resetAssistTracking();
+        }
         lastActiveLayout = selected;
         var anchor = activeAnchor(selected);
         if (anchor == null) return;
@@ -720,15 +890,17 @@ public final class ProjectionController {
         var selectedMirror = activeMirror();
         var blocks = activeBlocks();
         int buildWidth = selected.buildWidth(selectedRotation);
-        int buildLength = selected.buildLength(selectedRotation);
-        boolean slicing = sliceMode;
-        int targetSliceY = slicing ? clampSlice(sliceY, selected.height() + 1) : -1;
+        int outerW = selected.outerWidth(selectedRotation);
+        int outerH = selected.outerHeight();
+        int outerL = selected.outerLength(selectedRotation);
+        boolean slicing = sliceMode && outerH > 1;
+        int targetSliceY = slicing ? clampSlice(sliceY, outerH - 1) : -1;
         if (slicing) sliceY = targetSliceY;
         var renderBlocks = slicing
                 ? slicePlacementsFor(selected, blocks, targetSliceY, selectedRotation, selectedMirror)
                 : blocks;
-        long outerVol = (long) (selected.width() + 2) * (selected.height() + 2) * (selected.length() + 2);
-        long layerArea = (long) (selected.width() + 2) * (selected.length() + 2);
+        long outerVol = (long) outerW * outerH * outerL;
+        long layerArea = (long) outerW * outerL;
         boolean tooBigForBlocks = slicing
                 ? (layerArea > OUTLINE_LIMIT || renderBlocks.size() > OUTLINE_LIMIT)
                 : (outerVol > OUTLINE_LIMIT || blocks.size() > OUTLINE_LIMIT);
@@ -747,24 +919,17 @@ public final class ProjectionController {
                 });
                 if (expected == null) continue;
                 var current = world.getBlockState(cursor);
-                if (current.is(expected)) continue;
-                if (!current.isAir() && !current.canBeReplaced()) {
+                if (PlacementStates.matchesWorldState(current, expected, block)) continue;
+                if (!current.isAir() && !current.canBeReplaced() && !current.is(expected)) {
                     obstructions.add(cursor.immutable());
                 }
-                var modelState = expected.defaultBlockState();
-                if (ReactorLayout.CONTROLLER.equals(block.blockId()) || ReactorLayout.ENERGY_PORT.equals(block.blockId())) {
-                    var facing = ReactorLayout.wallFacing(block, buildWidth);
-                    if (modelState.hasProperty(BlockStateProperties.FACING)) {
-                        modelState = modelState.setValue(BlockStateProperties.FACING, facing);
-                    } else if (modelState.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
-                        modelState = modelState.setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
-                    }
-                }
+                var modelState = PlacementStates.resolveState(expected, block, buildWidth, !selected.isAccelerator());
                 int alphaTint = ReactorLayout.WALL.equals(block.blockId()) ? 0x4CFFFFFF
                         : (ReactorLayout.CONTROLLER.equals(block.blockId())
                         || ReactorLayout.ENERGY_PORT.equals(block.blockId())
                         || ReactorLayout.FUEL_PORT.equals(block.blockId())
-                        || ReactorLayout.COOLANT_PORT.equals(block.blockId())) ? 0xB8FFFFFF : 0xB0FFFFFF;
+                        || ReactorLayout.COOLANT_PORT.equals(block.blockId())
+                        || AcceleratorParts.CONTROLLER_BLOCK.equals(block.blockId())) ? 0xB8FFFFFF : 0xB0FFFFFF;
                 double dx = (cursor.getX() + 0.5) - camera.x;
                 double dy = (cursor.getY() + 0.5) - camera.y;
                 double dz = (cursor.getZ() + 0.5) - camera.z;
@@ -783,9 +948,8 @@ public final class ProjectionController {
             var linesType = projectionLines();
             var out = buffers.getBuffer(linesType);
             if (tooBigForBlocks) {
-                box(out, pose.last(), 0, 0, 0, buildWidth + 2, selected.height() + 2,
-                        buildLength + 2, 0x9099DDF8);
-                if (!slicing || targetSliceY == 1) {
+                box(out, pose.last(), 0, 0, 0, outerW, outerH, outerL, 0x9099DDF8);
+                if (!selected.isAccelerator() && (!slicing || targetSliceY == 1)) {
                     for (var b : selected.layerPlacements(1, selectedRotation, selectedMirror)) {
                         if (ReactorLayout.CONTROLLER.equals(b.blockId())) {
                             box(out, pose.last(), b.x(), b.y(), b.z(), b.x() + 1f, b.y() + 1f, b.z() + 1f, 0xFFFFD258, 2.5f);
@@ -796,17 +960,17 @@ public final class ProjectionController {
             } else if (renderBlocks.size() > GHOST_LIMIT) {
                 drawBlocks(out, pose, renderBlocks);
             } else if (ghosts.isEmpty()) {
-                box(out, pose.last(), 0, 0, 0, buildWidth + 2, selected.height() + 2,
-                        buildLength + 2, slicing ? 0x3099DDF8 : 0x9057E09B, slicing ? 1f : 1.5f);
+                box(out, pose.last(), 0, 0, 0, outerW, outerH, outerL,
+                        slicing ? 0x3099DDF8 : 0x9057E09B, slicing ? 1f : 1.5f);
             } else {
-                box(out, pose.last(), -0.01f, -0.01f, -0.01f, buildWidth + 2.01f, selected.height() + 2.01f,
-                        buildLength + 2.01f, slicing ? 0x3099DDF8 : 0x4599DDF8, 1f);
+                box(out, pose.last(), -0.01f, -0.01f, -0.01f, outerW + 0.01f, outerH + 0.01f,
+                        outerL + 0.01f, slicing ? 0x3099DDF8 : 0x4599DDF8, 1f);
                 for (var g : ghosts) {
-                    if (ReactorLayout.CONTROLLER.equals(g.placement().blockId())) {
+                    if (ReactorLayout.CONTROLLER.equals(g.placement().blockId())
+                            || AcceleratorParts.CONTROLLER_BLOCK.equals(g.placement().blockId())) {
                         var b = g.placement();
                         box(out, pose.last(), b.x() - 0.01f, b.y() - 0.01f, b.z() - 0.01f,
                                 b.x() + 1.01f, b.y() + 1.01f, b.z() + 1.01f, 0xD0FFD258, 2f);
-                        break;
                     }
                 }
             }
@@ -814,7 +978,7 @@ public final class ProjectionController {
                 int frameColor = (!tooBigForBlocks && renderBlocks.size() <= GHOST_LIMIT && ghosts.isEmpty())
                         ? 0xC057E09B : 0xD05CE1E6;
                 box(out, pose.last(), -0.02f, targetSliceY - 0.01f, -0.02f,
-                        buildWidth + 2.02f, targetSliceY + 1.01f, buildLength + 2.02f, frameColor, 2f);
+                        outerW + 0.02f, targetSliceY + 1.01f, outerL + 0.02f, frameColor, 2f);
             }
             var manualObs = printer != null
                     ? (printer.report() == null ? null : printer.report().obstruction())
@@ -872,13 +1036,14 @@ public final class ProjectionController {
         for (var block : blocks) {
             int color = switch (block.blockId()) {
                 case ReactorLayout.WALL -> 0x558ABAD8;
-                case ReactorLayout.CONTROLLER -> 0xD0FFD258;
-                case ReactorLayout.ENERGY_PORT -> 0xD04FBAFF;
+                case ReactorLayout.CONTROLLER, AcceleratorParts.CONTROLLER_BLOCK -> 0xD0FFD258;
+                case ReactorLayout.ENERGY_PORT, AcceleratorParts.RING_BLOCK -> 0xD04FBAFF;
                 case ReactorLayout.FUEL_PORT -> 0xD0FF9D58;
-                case ReactorLayout.COOLANT_PORT -> 0xD057D488;
+                case ReactorLayout.COOLANT_PORT, AcceleratorParts.MOTOR_BLOCK -> 0xD057D488;
+                case AcceleratorParts.SENSOR_BLOCK -> 0xD08C7AFF;
+                case AcceleratorParts.COLLECTOR_BLOCK -> 0xD0D95BFF;
                 default -> 0xA0DEE9F0;
             };
-            // Block outlines leave the view clear, including when the camera is inside the preview.
             box(out, pose.last(), block.x() + .02f, block.y() + .02f, block.z() + .02f,
                     block.x() + .98f, block.y() + .98f, block.z() + .98f, color);
         }
