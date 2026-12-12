@@ -45,6 +45,10 @@ sourceSets {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
+    ['jeo.prism.instances', 'jeo.oritech.exp17.jar'].each { prop ->
+        def val = System.getProperty(prop)
+        if (val != null) systemProperty(prop, val)
+    }
 }
 
 tasks.named('processResources', ProcessResources) {

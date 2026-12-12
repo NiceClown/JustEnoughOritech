@@ -23,6 +23,10 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
   <img src="docs/media/demo-printer-build.gif" alt="Translucent Ghost Projection and Autonomous 3D Printer" width="49%"/>
 </p>
 
+## What's New in 1.0.3
+
+- **Oritech `2.0.0-exp17` Support**: added the verified `2.0.0-exp17` `NuclearReactorControllerBlockEntity` SHA-256 fingerprint alongside `exp12`–`exp16` after verifying via bytecode diff and live MC `26.1.2` testing (`22/22` live checks, `0` errors, exact `1:1` live RF/t and heat parity) that `exp17` only fixes component-cache rebuilding in `init()` without changing reactor physics.
+
 ## What's New in 1.0.2
 
 - **Automatic 14-Hash Physics Verification Badge**: removed the hardcoded Oritech version allowlist (`exp12`/`exp14`). Any Oritech build matching all 14 reactor `.class` SHA-256 fingerprints, server configs, blocks, fuels, and coolants now automatically displays a green verified version badge (including **`2.0.0-exp16`** and future compatible updates), while still flagging incompatible physics changes automatically.
@@ -55,7 +59,7 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
 - **NeoForge**: `26.1.2.109+` (verified up to `26.1.2.130`)
 - **Java**: `25`
 - **JEI**: `29.53.0.115+` (verified up to `29.54.0.123`)
-- **Oritech**: `2.0.0-exp12` – `2.0.0-exp16+` (automatic 14-class SHA-256 physics verification; tested in Standalone, **ATM11** with 301 mods, and **FTB Evolution 2 v1.12.0** with 441 mods — see [TESTING.md](TESTING.md))
+- **Oritech**: `2.0.0-exp12` – `2.0.0-exp17` (automatic 14-class SHA-256 physics verification; tested in Standalone `exp12`/`exp16`/`exp17`, **ATM11** with 301 mods, and **FTB Evolution 2 v1.12.0** with 441 mods — see [TESTING.md](TESTING.md))
 - **Optional**: **Jade** (`26.1.12+`) for in-world 3D Printer HUD details
 
 Install **Just Enough Oritech** on both client and server. At login and datapack reload, the server synchronizes Oritech's active reactor config, fuel recipes, and coolant tags cleanly.

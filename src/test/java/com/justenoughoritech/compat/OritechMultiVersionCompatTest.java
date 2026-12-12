@@ -62,6 +62,12 @@ class OritechMultiVersionCompatTest {
             Path.of("All the Mods 10 - ATM10", "minecraft", "mods", "oritech-neoforge-1.21.1-1.2.11.jar"));
     private static final Path LEGACY_1_2_13_JAR = PRISM_INSTANCES.resolve(
             Path.of("atm10aero+mymode", "minecraft", "mods", "oritech-neoforge-1.21.1-1.2.13.jar"));
+    private static final Path EXP17_JAR = resolveOptionalJar("jeo.oritech.exp17.jar");
+
+    private static Path resolveOptionalJar(String prop) {
+        String value = System.getProperty(prop);
+        return (value == null || value.isBlank()) ? null : Path.of(value);
+    }
 
     private static Path resolvePrismInstancesDir() {
         String override = System.getProperty("jeo.prism.instances");
@@ -129,6 +135,19 @@ class OritechMultiVersionCompatTest {
                 verifyOritech200ClassSchemas(jar);
                 verifyOritech200DataAssets(jar);
             }
+        }
+    }
+
+    @Test
+    void realExp17JarPassesPhysicsCompatibilityAndReflectionSchemas() throws IOException {
+        Assumptions.assumeTrue(EXP17_JAR != null && Files.isRegularFile(EXP17_JAR),
+                "Real oritech-2.0.0-exp17.jar not supplied via -Djeo.oritech.exp17.jar");
+
+        try (ZipFile z17 = new ZipFile(EXP17_JAR.toFile())) {
+            assertEquals("2.0.0-exp17", readModVersion(z17));
+            assertTrue(verifyPublicPhysicsCompatibility(z17), "exp17 should pass PhysicsCompatibility.matchesExp12()");
+            verifyOritech200ClassSchemas(z17);
+            verifyOritech200DataAssets(z17);
         }
     }
 
@@ -281,7 +300,7 @@ class OritechMultiVersionCompatTest {
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
 
         // Future incompatible Oritech build (physics fingerprint changed -> INCOMPATIBLE)
-        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp17", false,
+        ClientRuntimeConfig.accept(new ReactorConfigPayload("2.0.0-exp18", false,
                 64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400, fuel, coolant,
                 "gui.just_enough_oritech.physics_changed"));
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());

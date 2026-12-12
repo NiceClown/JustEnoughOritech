@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3 — Oritech `2.0.0-exp17` Compatibility Update
+
+Just Enough Oritech by **NiceClown**.
+
+Version **1.0.3** adds verified compatibility for **Oritech `2.0.0-exp17`** while keeping full backward compatibility with **`2.0.0-exp12`–`2.0.0-exp16`**.
+
+- **Oritech `2.0.0-exp17` physics fingerprint support (`PhysicsCompatibility`, `ClientRuntimeConfig`)**: Oritech `2.0.0-exp17` fixed a cached component rebuild bug inside `NuclearReactorControllerBlockEntity.init()`, which changed that class's SHA-256 hash without changing any reactor physics (`serverTick`, `rebuildSimulation`, `expandWall`, pulse/heat/cooling formulas, config fields, fuel recipes, and coolant tags remain identical). `PhysicsCompatibility` now accepts both verified `NuclearReactorControllerBlockEntity.class` SHA-256 hashes (`exp12–exp16` and `exp17`) while still enforcing all 14 reactor classes strictly.
+- **Verification**: `170` executed JUnit 5 tests (`21` suites, `0` failures) including real `oritech-2.0.0-exp17.jar` schema/asset/fingerprint checks + live MC `26.1.2` / NeoForge / JEI / Jade / Oritech `2.0.0-exp17` end-to-end run (`22/22` checks passed, `0` JEO errors, exact `512 == 512 RF/t` and `peakHeat = 6` live parity, 3D Printer build & World Scanner round-trip verified).
+
 ## 1.0.2 — Automatic 14-Hash Oritech Verification & FTB Evolution 2 (`exp16`) Polish
 
 Just Enough Oritech by **NiceClown**.

@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -29,6 +30,12 @@ class PhysicsCompatibilityTest {
             Path.of("FTB Evolution 2", "minecraft", "mods", "oritech-2.0.0-exp14.jar"));
     private static final Path LEGACY_1_2_13_JAR = PRISM_INSTANCES.resolve(
             Path.of("atm10aero+mymode", "minecraft", "mods", "oritech-neoforge-1.21.1-1.2.13.jar"));
+    private static final Path EXP17_JAR = resolveOptionalJar("jeo.oritech.exp17.jar");
+
+    private static Path resolveOptionalJar(String prop) {
+        String value = System.getProperty(prop);
+        return (value == null || value.isBlank()) ? null : Path.of(value);
+    }
 
     private static Path resolvePrismInstancesDir() {
         String override = System.getProperty("jeo.prism.instances");
@@ -40,9 +47,11 @@ class PhysicsCompatibilityTest {
 
     @Test
     void expectedFingerprintsCoverAllFourteenReactorClassesWithValidSha256() {
-        Map<String, String> fingerprints = PhysicsCompatibility.expectedFingerprints();
+        Map<String, Set<String>> fingerprints = PhysicsCompatibility.acceptedFingerprints();
         assertEquals(14, fingerprints.size());
-        assertTrue(fingerprints.containsKey("rearth/oritech/block/entity/reactor/NuclearReactorControllerBlockEntity.class"));
+        assertTrue(fingerprints.containsKey(PhysicsCompatibility.CONTROLLER_ENTRY));
+        assertEquals(Set.of(PhysicsCompatibility.CONTROLLER_EXP12_HASH, PhysicsCompatibility.CONTROLLER_EXP17_HASH),
+                fingerprints.get(PhysicsCompatibility.CONTROLLER_ENTRY));
         assertTrue(fingerprints.containsKey("rearth/oritech/block/entity/reactor/ReactorFuelPortEntity.class"));
         assertTrue(fingerprints.containsKey("rearth/oritech/block/entity/reactor/ReactorCoolantAbsorberPortEntity.class"));
         assertTrue(fingerprints.containsKey("rearth/oritech/block/blocks/reactor/ReactorRodBlock.class"));
@@ -52,7 +61,10 @@ class PhysicsCompatibilityTest {
         assertTrue(fingerprints.containsKey("rearth/oritech/block/blocks/reactor/ReactorNeutronReflectorBlock.class"));
         for (var entry : fingerprints.entrySet()) {
             assertTrue(entry.getKey().endsWith(".class"), entry.getKey());
-            assertTrue(entry.getValue().matches("[0-9a-f]{64}"), "Invalid SHA-256 hex for " + entry.getKey());
+            assertFalse(entry.getValue().isEmpty(), "Empty hash set for " + entry.getKey());
+            for (String hash : entry.getValue()) {
+                assertTrue(hash.matches("[0-9a-f]{64}"), "Invalid SHA-256 hex for " + entry.getKey());
+            }
         }
     }
 
@@ -65,7 +77,7 @@ class PhysicsCompatibilityTest {
     @Test
     void mismatchedBytesInSyntheticClassLoaderReturnFalse() {
         var fake = new HashMap<String, byte[]>();
-        for (String path : PhysicsCompatibility.expectedFingerprints().keySet()) {
+        for (String path : PhysicsCompatibility.acceptedFingerprints().keySet()) {
             fake.put(path, ("synthetic-" + path).getBytes());
         }
         assertFalse(PhysicsCompatibility.matchesExp12(new MapClassLoader(fake)));
@@ -110,7 +122,7 @@ class PhysicsCompatibilityTest {
     @Test
     void matchesExp12WithSyntheticStubControllerAndWrongBytesReturnsFalse() {
         var fake = new HashMap<String, byte[]>();
-        for (String path : PhysicsCompatibility.expectedFingerprints().keySet()) {
+        for (String path : PhysicsCompatibility.acceptedFingerprints().keySet()) {
             fake.put(path, new byte[]{1, 2, 3, 4});
         }
         ClassLoader loader = new StubControllerClassLoader(fake);
@@ -161,6 +173,31 @@ class PhysicsCompatibilityTest {
     }
 
     @Test
+    void multiHashAcceptedFingerprintsAcceptEitherVerifiedVariantAndRejectUnknown() throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        String ctrlPath = "rearth/oritech/synthetic/Controller.class";
+        String rodPath = "rearth/oritech/synthetic/Rod.class";
+        byte[] ctrlV1 = "controller-exp12".getBytes(StandardCharsets.UTF_8);
+        byte[] ctrlV2 = "controller-exp17".getBytes(StandardCharsets.UTF_8);
+        byte[] ctrlV3 = "controller-exp18-changed".getBytes(StandardCharsets.UTF_8);
+        byte[] rodBytes = "rod-shared".getBytes(StandardCharsets.UTF_8);
+
+        Map<String, Set<String>> accepted = Map.of(
+                ctrlPath, Set.of(HexFormat.of().formatHex(sha.digest(ctrlV1)), HexFormat.of().formatHex(sha.digest(ctrlV2))),
+                rodPath, Set.of(HexFormat.of().formatHex(sha.digest(rodBytes)))
+        );
+
+        assertTrue(PhysicsCompatibility.matchesAcceptedFingerprints(
+                new MapClassLoader(Map.of(ctrlPath, ctrlV1, rodPath, rodBytes)), accepted));
+        assertTrue(PhysicsCompatibility.matchesAcceptedFingerprints(
+                new MapClassLoader(Map.of(ctrlPath, ctrlV2, rodPath, rodBytes)), accepted));
+        assertFalse(PhysicsCompatibility.matchesAcceptedFingerprints(
+                new MapClassLoader(Map.of(ctrlPath, ctrlV3, rodPath, rodBytes)), accepted));
+        assertFalse(PhysicsCompatibility.matchesAcceptedFingerprints(
+                new MapClassLoader(Map.of(ctrlPath, ctrlV2, rodPath, rodBytes)), Map.of(ctrlPath, Set.of())));
+    }
+
+    @Test
     void resolveControllerLoaderFallsBackWhenTcclMissesOrIsNull() throws Exception {
         ClassLoader empty = new MapClassLoader(Map.of());
         ClassLoader primaryHit = new StubControllerClassLoader(Map.of());
@@ -191,7 +228,7 @@ class PhysicsCompatibilityTest {
         withTccl(new StubControllerClassLoader(classes), () -> assertTrue(PhysicsCompatibility.matchesExp12()));
 
         // Flipping a single bit or removing ANY of the 14 classes must fail fingerprint verification.
-        for (String path : PhysicsCompatibility.expectedFingerprints().keySet()) {
+        for (String path : PhysicsCompatibility.acceptedFingerprints().keySet()) {
             var missingOne = new HashMap<>(classes);
             missingOne.remove(path);
             assertFalse(PhysicsCompatibility.matchesExp12(new MapClassLoader(missingOne)),
@@ -207,6 +244,30 @@ class PhysicsCompatibilityTest {
     }
 
     @Test
+    void realExp17JarPassesAndEverySingleWatchedClassIsEnforced() throws IOException {
+        Assumptions.assumeTrue(EXP17_JAR != null && Files.isRegularFile(EXP17_JAR),
+                "Real oritech-2.0.0-exp17.jar not supplied via -Djeo.oritech.exp17.jar");
+        Map<String, byte[]> classes = readWatchedClasses(EXP17_JAR);
+        assertEquals(14, classes.size());
+        assertTrue(PhysicsCompatibility.matchesExp12(new MapClassLoader(classes)));
+        withTccl(new StubControllerClassLoader(classes), () -> assertTrue(PhysicsCompatibility.matchesExp12()));
+
+        for (String path : PhysicsCompatibility.acceptedFingerprints().keySet()) {
+            var missingOne = new HashMap<>(classes);
+            missingOne.remove(path);
+            assertFalse(PhysicsCompatibility.matchesExp12(new MapClassLoader(missingOne)),
+                    "Missing class should fail on exp17: " + path);
+
+            var mutatedOne = new HashMap<>(classes);
+            byte[] copy = mutatedOne.get(path).clone();
+            copy[copy.length - 1] ^= 0x01;
+            mutatedOne.put(path, copy);
+            assertFalse(PhysicsCompatibility.matchesExp12(new MapClassLoader(mutatedOne)),
+                    "Single-bit mutation should fail on exp17: " + path);
+        }
+    }
+
+    @Test
     void realLegacy1213JarIsRejected() throws IOException {
         Assumptions.assumeTrue(Files.isRegularFile(LEGACY_1_2_13_JAR), "Legacy 1.2.13 jar not present");
         Map<String, byte[]> classes = readWatchedClasses(LEGACY_1_2_13_JAR);
@@ -217,7 +278,7 @@ class PhysicsCompatibilityTest {
     private static Map<String, byte[]> readWatchedClasses(Path jarPath) throws IOException {
         var result = new HashMap<String, byte[]>();
         try (ZipFile zip = new ZipFile(jarPath.toFile())) {
-            for (String entryName : PhysicsCompatibility.expectedFingerprints().keySet()) {
+            for (String entryName : PhysicsCompatibility.acceptedFingerprints().keySet()) {
                 ZipEntry entry = zip.getEntry(entryName);
                 if (entry == null) continue;
                 try (InputStream in = zip.getInputStream(entry)) {

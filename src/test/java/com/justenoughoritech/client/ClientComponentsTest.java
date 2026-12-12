@@ -66,7 +66,7 @@ class ClientComponentsTest {
     void clientRuntimeConfigHandlesAllCompatibilityStatesAndFieldMapping() {
         assertEquals(ClientRuntimeConfig.Compatibility.WAITING, ClientRuntimeConfig.compatibility());
         assertEquals(ReactorConfig.DEFAULT, ClientRuntimeConfig.config());
-        assertEquals("2.0.0-exp16", ClientRuntimeConfig.latestCompatible());
+        assertEquals("2.0.0-exp17", ClientRuntimeConfig.latestCompatible());
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
         // accept(null) must be ignored without wiping existing snapshot.

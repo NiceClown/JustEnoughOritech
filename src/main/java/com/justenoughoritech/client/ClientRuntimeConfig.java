@@ -44,5 +44,5 @@ public final class ClientRuntimeConfig {
                 snapshot.ventRelativeRate(), snapshot.maxHeat(), snapshot.maxUnstableTicks(),
                 snapshot.outputPerPort(), snapshot.safeMode(), snapshot.safeModeCooldown());
     }
-    public static String latestCompatible() { return "2.0.0-exp16"; }
+    public static String latestCompatible() { return "2.0.0-exp17"; }
 }
