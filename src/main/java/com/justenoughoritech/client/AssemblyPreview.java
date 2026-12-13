@@ -36,7 +36,10 @@ import java.util.Optional;
 
 final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.State> {
     static final float DEFAULT_PITCH = (float) Math.PI / 6, DEFAULT_YAW = (float) Math.PI / 4;
+    /** Natural isometric-style tilt from top-down (~37° tilt from vertical, 53° pitch) with North UP / East RIGHT for flat accelerators. */
+    static final float ACCEL_DEFAULT_PITCH = 0.92f, ACCEL_DEFAULT_YAW = 0.0f;
     static final float MIN_ZOOM = 0.4f, MAX_ZOOM = 4.0f;
+    static final float ACCEL_MIN_ZOOM = 0.5f, ACCEL_MAX_ZOOM = 8.0f;
     private static final RenderType EDIT_OUTLINE = RenderType.create("just_enough_oritech_edit_area",
             RenderSetup.builder(RenderPipelines.LINES.toBuilder()
                     .withLocation(Identifier.fromNamespaceAndPath("just_enough_oritech", "pipeline/edit_area"))
@@ -45,10 +48,16 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
     record EditArea(int x, int z, int width, int length, int y) {}
 
     /**
-     * Optional 3D particle beam guide and animated particle packets for Accelerator previews.
-     * Each segment is {@code float[]{x0, z0, x1, z1}}; each particle is {@code float[]{x, z, argbBits}}.
+     * Optional 3D particle beam guide, animated particle packets, and key-block floor markers for Accelerator previews.
+     * Each segment is {@code float[]{x0, z0, x1, z1}};
+     * each particle is {@code float[]{x, z, rgbBits}};
+     * each marker is {@code float[]{cellX, cellZ, argbBits}}.
      */
-    record BeamOverlay(List<float[]> segments, List<float[]> particles) {}
+    record BeamOverlay(List<float[]> segments, List<float[]> particles, List<float[]> markers) {
+        BeamOverlay(List<float[]> segments, List<float[]> particles) {
+            this(segments, particles, List.of());
+        }
+    }
 
     record State(int x0, int y0, int x1, int y1, float scale, ScreenRectangle scissorArea,
                  ScreenRectangle bounds, List<ReactorLayout.Placement> blocks, int width, int height,
@@ -64,6 +73,10 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         return new Quaternionf().rotateX(DEFAULT_PITCH).rotateY(DEFAULT_YAW).normalize();
     }
 
+    static Quaternionf defaultAcceleratorOrientation() {
+        return new Quaternionf().rotateX(ACCEL_DEFAULT_PITCH).rotateY(ACCEL_DEFAULT_YAW).normalize();
+    }
+
     static void orbit(Quaternionf orientation, double dx, double dy) {
         if (orientation == null) return;
         orientation.premul(new Quaternionf().rotateY((float) dx * 0.028f).rotateX((float) dy * 0.028f)).normalize();
@@ -71,6 +84,127 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
 
     static float clampZoom(float zoom) {
         return Math.clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    }
+
+    static float clampAcceleratorZoom(float zoom) {
+        return Math.clamp(zoom, ACCEL_MIN_ZOOM, ACCEL_MAX_ZOOM);
+    }
+
+    /**
+     * Computes exact 1:1 horizontal XZ plane pan delta matching screen cursor drag {@code (dragX, dragY)}
+     * under any arbitrary 3D camera {@code orientation}. Clamps pan within {@code [-maxHalfX, +maxHalfX]}
+     * and {@code [-maxHalfZ, +maxHalfZ]} so the accelerator can never be lost off-screen.
+     */
+    static void panAcceleratorPlane(Quaternionf orientation, double dragX, double dragY,
+                                    float pixelsPerBlock, float[] panXZ,
+                                    float maxHalfX, float maxHalfZ) {
+        if (orientation == null || panXZ == null || panXZ.length < 2 || pixelsPerBlock <= 1e-4f) return;
+        var ex = new Vector3f(1f, 0f, 0f);
+        var ez = new Vector3f(0f, 0f, 1f);
+        orientation.transform(ex);
+        orientation.transform(ez);
+
+        float a = -ex.x;
+        float b = -ez.x;
+        float c = ex.y;
+        float d = ez.y;
+        float det = a * d - b * c;
+        float sx = (float) (dragX / pixelsPerBlock);
+        float sy = (float) (dragY / pixelsPerBlock);
+
+        float dPanX;
+        float dPanZ;
+        if (Math.abs(det) >= 0.12f) {
+            dPanX = (d * sx - b * sy) / det;
+            dPanZ = (-c * sx + a * sy) / det;
+        } else {
+            // Near edge-on horizon fallback: pan along horizontal screen axis only to avoid singularity
+            float len = (float) Math.hypot(a, b);
+            if (len < 1e-4f) return;
+            dPanX = (a / len) * sx;
+            dPanZ = (b / len) * sx;
+        }
+        float boundX = Math.max(1f, maxHalfX);
+        float boundZ = Math.max(1f, maxHalfZ);
+        panXZ[0] = Math.clamp(panXZ[0] + dPanX, -boundX, boundX);
+        panXZ[1] = Math.clamp(panXZ[1] + dPanZ, -boundZ, boundZ);
+    }
+
+    /**
+     * Exact replica of Minecraft 26.1.2 {@code PictureInPictureRenderer} + {@code Projection.setOrtho(..., invertY=true)}
+     * + {@code AssemblyPreview} accelerator transform ({@code scale(1, -1, -1)} -> {@code orientation} -> {@code -center}).
+     * Returns {@code float[]{screenX, screenY, ndcZ}} in GUI pixels (Y down) and OpenGL NDC depth (smaller = closer).
+     */
+    static float[] projectAcceleratorPoint(Quaternionf orientation, float scale,
+                                           float px, float py, float pz,
+                                           float cx, float cy, float cz,
+                                           float vpW, float vpH) {
+        var m = new Matrix4f()
+                .translate(vpW * 0.5f, vpH * 0.5f, 0f)
+                .scale(scale, scale, -scale)
+                .scale(1f, -1f, -1f)
+                .rotate(orientation)
+                .translate(-cx, -cy, -cz);
+        var view = m.transformPosition(new Vector3f(px, py, pz));
+        var ortho = new Matrix4f().setOrtho(0f, vpW, vpH, 0f, -1000f, 1000f, false);
+        var ndc = ortho.transformPosition(new Vector3f(view));
+        // BlitRenderState maps ndc.y = +1 -> screen top (0) and ndc.y = -1 -> screen bottom (vpH)
+        float screenX = (ndc.x + 1f) * 0.5f * vpW;
+        float screenY = (1f - ndc.y) * 0.5f * vpH;
+        return new float[]{ screenX, screenY, ndc.z };
+    }
+
+    /** Returns tight occupied bounding box {@code [minX, maxX, minZ, maxZ]} of {@code blocks}. */
+    static int[] computeOccupiedBounds(List<ReactorLayout.Placement> blocks, int fallbackW, int fallbackL) {
+        if (blocks == null || blocks.isEmpty()) {
+            return new int[]{ 0, Math.max(1, fallbackW), 0, Math.max(1, fallbackL) };
+        }
+        int bx0 = Integer.MAX_VALUE, bx1 = Integer.MIN_VALUE;
+        int bz0 = Integer.MAX_VALUE, bz1 = Integer.MIN_VALUE;
+        for (var b : blocks) {
+            if (b.x() < bx0) bx0 = b.x();
+            if (b.x() + 1 > bx1) bx1 = b.x() + 1;
+            if (b.z() < bz0) bz0 = b.z();
+            if (b.z() + 1 > bz1) bz1 = b.z() + 1;
+        }
+        return new int[]{ bx0, bx1, bz0, bz1 };
+    }
+
+    /** Computes the exact pixels-per-block scale used by {@link #drawAccelerator} for 1:1 panning & minimap overlays. */
+    static float computeAcceleratorScale(List<ReactorLayout.Placement> blocks, Quaternionf orientation,
+                                         float zoom, int viewportW, int viewportH) {
+        if (blocks == null || blocks.isEmpty()) return 1f;
+        var rotCopy = orientation == null ? defaultAcceleratorOrientation() : new Quaternionf(orientation);
+        int[] b = computeOccupiedBounds(blocks, 1, 1);
+        int by0 = Integer.MAX_VALUE, by1 = Integer.MIN_VALUE;
+        for (var blk : blocks) {
+            if (blk.y() < by0) by0 = blk.y();
+            if (blk.y() + 1 > by1) by1 = blk.y() + 1;
+        }
+        if (by0 == Integer.MAX_VALUE) { by0 = 0; by1 = 1; }
+        float hx = (b[1] - b[0]) * 0.5f + 0.12f;
+        float hy = (by1 - by0) * 0.5f + 0.08f;
+        float hz = (b[3] - b[2]) * 0.5f + 0.12f;
+        float minPx = Float.POSITIVE_INFINITY, maxPx = Float.NEGATIVE_INFINITY;
+        float minPy = Float.POSITIVE_INFINITY, maxPy = Float.NEGATIVE_INFINITY;
+        var tmp = new Vector3f();
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+                for (int sz = -1; sz <= 1; sz += 2) {
+                    tmp.set(sx * hx, sy * hy, sz * hz);
+                    rotCopy.transform(tmp);
+                    if (tmp.x < minPx) minPx = tmp.x;
+                    if (tmp.x > maxPx) maxPx = tmp.x;
+                    if (tmp.y < minPy) minPy = tmp.y;
+                    if (tmp.y > maxPy) maxPy = tmp.y;
+                }
+            }
+        }
+        float spanX = Math.max(1.5f, maxPx - minPx);
+        float spanY = Math.max(1.5f, maxPy - minPy);
+        float availW = Math.max(8f, viewportW - 6f);
+        float availH = Math.max(8f, viewportH - 6f);
+        return Math.min(availW / spanX, availH / spanY) * clampAcceleratorZoom(zoom);
     }
 
     static int thermalColor(int heat, int maxHeat) {
@@ -127,13 +261,31 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
     static void drawAccelerator(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
                                 int dimWidth, int dimLength, Quaternionf orientation, float zoom,
                                 int x, int y, int width, int height, BeamOverlay beamOverlay) {
+        drawAccelerator(graphics, blocks, dimWidth, dimLength, orientation, zoom, 0f, 0f,
+                x, y, width, height, beamOverlay);
+    }
+
+    static void drawAccelerator(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                                int dimWidth, int dimLength, Quaternionf orientation, float zoom,
+                                float panX, float panZ,
+                                int x, int y, int width, int height, BeamOverlay beamOverlay) {
         draw(graphics, blocks, dimWidth, 1, dimLength, -1, null, null,
-                orientation, zoom, x, y, width, height, false, false, beamOverlay);
+                orientation, zoom, panX, panZ, x, y, width, height, false, false, beamOverlay);
     }
 
     private static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
                              int dimWidth, int dimHeight, int dimLength, int layer, ReactorSimulation simulation,
                              EditArea editArea, Quaternionf orientation, float zoom,
+                             int x, int y, int width, int height, boolean heatmap3d, boolean reactorShell,
+                             BeamOverlay beamOverlay) {
+        draw(graphics, blocks, dimWidth, dimHeight, dimLength, layer, simulation, editArea,
+                orientation, zoom, 0f, 0f, x, y, width, height, heatmap3d, reactorShell, beamOverlay);
+    }
+
+    private static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+                             int dimWidth, int dimHeight, int dimLength, int layer, ReactorSimulation simulation,
+                             EditArea editArea, Quaternionf orientation, float zoom,
+                             float panX, float panZ,
                              int x, int y, int width, int height, boolean heatmap3d, boolean reactorShell,
                              BeamOverlay beamOverlay) {
         var pose = graphics.pose();
@@ -145,7 +297,9 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         var bounds = PictureInPictureRenderState.getBounds(left, top, right, bottom, scissor);
         if (bounds == null) return;
 
-        var rotCopy = orientation == null ? defaultOrientation() : new Quaternionf(orientation);
+        var rotCopy = orientation == null
+                ? (reactorShell ? defaultOrientation() : defaultAcceleratorOrientation())
+                : new Quaternionf(orientation);
 
         float baseScale;
         float cx, cy, cz;
@@ -169,9 +323,11 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
             maxX = bx1;
             minZ = bz0;
             maxZ = bz1;
-            cx = (bx0 + bx1) * 0.5f;
+            float halfW = Math.max(1f, (bx1 - bx0) * 0.5f);
+            float halfL = Math.max(1f, (bz1 - bz0) * 0.5f);
+            cx = (bx0 + bx1) * 0.5f + Math.clamp(panX, -halfW, halfW);
             cy = (by0 + by1) * 0.5f;
-            cz = (bz0 + bz1) * 0.5f;
+            cz = (bz0 + bz1) * 0.5f + Math.clamp(panZ, -halfL, halfL);
 
             float hx = (bx1 - bx0) * 0.5f + 0.12f;
             float hy = (by1 - by0) * 0.5f + 0.08f;
@@ -209,7 +365,8 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
             cz = (float) (dimLength + pad) / 2f;
         }
 
-        float scale = baseScale * clampZoom(zoom);
+        float clampedZoom = reactorShell ? clampZoom(zoom) : clampAcceleratorZoom(zoom);
+        float scale = baseScale * clampedZoom;
         if (scale <= 0) return;
         int maxHeat = Math.max(1, ClientRuntimeConfig.config().maxHeat());
         graphics.nextStratum();
@@ -231,6 +388,13 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
 
     @Override
     protected void renderToTexture(State state, PoseStack pose) {
+        // PictureInPictureRenderer sets scale(s, s, -s) with orthoInvertY=true (Y down, -Z near).
+        // For flat accelerators, match Minecraft's OversizedItemRenderer with scale(1, -1, -1) so
+        // +Y points UP on screen, +Z is near camera, North (-Z) is UP, East (+X) is RIGHT,
+        // and planar pan + Shift-orbit follow the cursor 1:1 in both X and Y.
+        if (!state.reactorShell()) {
+            pose.scale(1.0f, -1.0f, -1.0f);
+        }
         pose.mulPose(state.orientation());
         pose.translate(-state.centerX(), -state.centerY(), -state.centerZ());
 
@@ -392,11 +556,46 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
     private void drawBeamOverlay(Matrix4f mat, BeamOverlay overlay) {
         var segments = overlay.segments();
         var particles = overlay.particles();
-        if ((segments == null || segments.isEmpty()) && (particles == null || particles.isEmpty())) return;
+        var markers = overlay.markers();
+        if ((segments == null || segments.isEmpty())
+                && (particles == null || particles.isEmpty())
+                && (markers == null || markers.isEmpty())) return;
         var quads = bufferSource.getBuffer(RenderTypes.debugQuads());
+        if (markers != null) {
+            // Color-coded glowing floor halos + subtle top collar frames around key functional blocks (C1, C2, Sensor, Switch, Collision/Fail)
+            float padY = 0.015f;
+            float topY = 1.025f;
+            for (float[] m : markers) {
+                float mx = m[0], mz = m[1];
+                int argb = Float.floatToRawIntBits(m[2]);
+                int fill = (0x55 << 24) | (argb & 0x00FFFFFF);
+                int rim = (0xEE << 24) | (argb & 0x00FFFFFF);
+                int topRim = (0xCC << 24) | (argb & 0x00FFFFFF);
+                float out = 0.16f;
+                float in = 0.08f;
+                // Inner translucent pad under non-full blocks (rings/switches)
+                quad(quads, mat, mx + in, padY, mz + in, mx + in, padY, mz + 1f - in,
+                        mx + 1f - in, padY, mz + 1f - in, mx + 1f - in, padY, mz + in, fill);
+                // 4 non-overlapping bright outer floor halo strips visible even around full-cube blocks
+                quad(quads, mat, mx - out, padY, mz - out, mx - out, padY, mz + in,
+                        mx + 1f + out, padY, mz + in, mx + 1f + out, padY, mz - out, rim);
+                quad(quads, mat, mx - out, padY, mz + 1f - in, mx - out, padY, mz + 1f + out,
+                        mx + 1f + out, padY, mz + 1f + out, mx + 1f + out, padY, mz + 1f - in, rim);
+                quad(quads, mat, mx - out, padY, mz + in, mx - out, padY, mz + 1f - in,
+                        mx + in, padY, mz + 1f - in, mx + in, padY, mz + in, rim);
+                quad(quads, mat, mx + 1f - in, padY, mz + in, mx + 1f - in, padY, mz + 1f - in,
+                        mx + 1f + out, padY, mz + 1f - in, mx + 1f + out, padY, mz + in, rim);
+                // Crisp thin top-edge frame so key blocks pop out even at 40x40 overview zoom
+                float tr = 0.10f;
+                quad(quads, mat, mx, topY, mz, mx, topY, mz + tr, mx + 1f, topY, mz + tr, mx + 1f, topY, mz, topRim);
+                quad(quads, mat, mx, topY, mz + 1f - tr, mx, topY, mz + 1f, mx + 1f, topY, mz + 1f, mx + 1f, topY, mz + 1f - tr, topRim);
+                quad(quads, mat, mx, topY, mz + tr, mx, topY, mz + 1f - tr, mx + tr, topY, mz + 1f - tr, mx + tr, topY, mz + tr, topRim);
+                quad(quads, mat, mx + 1f - tr, topY, mz + tr, mx + 1f - tr, topY, mz + 1f - tr, mx + 1f, topY, mz + 1f - tr, mx + 1f, topY, mz + tr, topRim);
+            }
+        }
         if (segments != null) {
-            float yLow = 0.46f, yHigh = 0.54f, halfW = 0.042f;
-            int col = 0x7A4AE8FF;
+            float yLow = 0.46f, yHigh = 0.56f, halfW = 0.055f;
+            int col = 0x994CEEFF;
             for (float[] seg : segments) {
                 float x0 = seg[0], z0 = seg[1], x1 = seg[2], z1 = seg[3];
                 float dx = x1 - x0, dz = z1 - z0;
@@ -427,8 +626,8 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
             for (float[] p : particles) {
                 float px = p[0], pz = p[1];
                 int rgb = Float.floatToRawIntBits(p[2]) & 0x00FFFFFF;
-                drawBox(quads, mat, px, 0.50f, pz, 0.11f, 0xFF000000 | rgb);
-                drawBox(quads, mat, px, 0.50f, pz, 0.18f, 0x55000000 | rgb);
+                drawBox(quads, mat, px, 0.52f, pz, 0.13f, 0xFF000000 | rgb);
+                drawBox(quads, mat, px, 0.52f, pz, 0.22f, 0x55000000 | rgb);
             }
         }
         bufferSource.endBatch(RenderTypes.debugQuads());

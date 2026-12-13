@@ -27,7 +27,7 @@ final class TextViewport {
             return;
         }
         int offset = scrollOffset(label,x,y,measured-width,PIXELS_PER_MS);
-        graphics.enableScissor(x,y,x+width,y+LINE_HEIGHT);
+        graphics.enableScissor(x,y-2,x+width,y+LINE_HEIGHT+4);
         try {
             graphics.text(font,label,x-offset,y,color,shadow);
         } finally {
@@ -44,7 +44,7 @@ final class TextViewport {
         int first = 0;
         if (hidden>0) first=scrollOffset(label,x,y,hidden,1d/1_800);
         else timing.remove(key(x,y));
-        graphics.enableScissor(x,y,x+width,y+rows*LINE_HEIGHT);
+        graphics.enableScissor(x,y-2,x+width,y+rows*LINE_HEIGHT+4);
         try {
             for (int i=first;i<Math.min(lines.size(),first+rows);i++)
                 graphics.text(font,lines.get(i),x,y+(i-first)*LINE_HEIGHT,color,shadow);

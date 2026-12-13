@@ -13,14 +13,39 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-public record PrinterLayout(String kind, int width, int length, int height, int ports, List<String> cells) {
+public record PrinterLayout(String kind, int width, int length, int height, int ports,
+                            List<String> cells, List<ReactorLayout.Placement> extras) {
     public static final String REACTOR = "reactor";
     public static final String ACCELERATOR = "accelerator";
     public static final int LIMIT = 256;
+    public static final int MAX_ACCEL_HEIGHT = 8;
+    public static final int MAX_EXTRAS = 512;
     private static final int MAX_PALETTE = 128;
+    private static final int MAX_EXTRA_PROPS = 8;
+
+    /** Strict whitelist of vanilla redstone & support blocks permitted in accelerator blueprints. */
+    public static final Set<String> ALLOWED_ACCEL_EXTRAS = Set.of(
+            "minecraft:dropper",
+            "minecraft:comparator",
+            "minecraft:repeater",
+            "minecraft:redstone_wire",
+            "minecraft:redstone_block",
+            "minecraft:stone_button",
+            "minecraft:smooth_stone"
+    );
+
+    private static final Codec<ReactorLayout.Placement> EXTRA_CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.intRange(0, LIMIT - 1).fieldOf("x").forGetter(ReactorLayout.Placement::x),
+            Codec.intRange(0, MAX_ACCEL_HEIGHT - 1).fieldOf("y").forGetter(ReactorLayout.Placement::y),
+            Codec.intRange(0, LIMIT - 1).fieldOf("z").forGetter(ReactorLayout.Placement::z),
+            Codec.STRING.fieldOf("block").forGetter(ReactorLayout.Placement::blockId),
+            Codec.unboundedMap(Codec.STRING, Codec.STRING).optionalFieldOf("props", Map.of())
+                    .forGetter(ReactorLayout.Placement::properties)
+    ).apply(i, ReactorLayout.Placement::new));
 
     public static final Codec<PrinterLayout> CODEC = RecordCodecBuilder.<PrinterLayout>create(i -> i.group(
             Codec.STRING.optionalFieldOf("kind", REACTOR).forGetter(PrinterLayout::kind),
@@ -28,7 +53,8 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
             Codec.intRange(1, LIMIT).fieldOf("length").forGetter(PrinterLayout::length),
             Codec.intRange(1, LIMIT).fieldOf("height").forGetter(PrinterLayout::height),
             Codec.intRange(0, ReactorLayout.maxEnergyPorts(LIMIT, LIMIT, LIMIT)).fieldOf("ports").forGetter(PrinterLayout::ports),
-            Codec.STRING.listOf().fieldOf("cells").forGetter(PrinterLayout::cells)
+            Codec.STRING.listOf().fieldOf("cells").forGetter(PrinterLayout::cells),
+            EXTRA_CODEC.listOf().optionalFieldOf("extras", List.of()).forGetter(PrinterLayout::extras)
     ).apply(i, PrinterLayout::new)).validate(layout -> {
         if (layout.isReactor() && layout.ports() < 1) {
             return com.mojang.serialization.DataResult.error(() -> "Reactor blueprint requires at least 1 energy port");
@@ -38,12 +64,18 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
 
     /** Backward-compatible 5-arg constructor for Reactor layouts. */
     public PrinterLayout(int width, int length, int height, int ports, List<String> cells) {
-        this(REACTOR, width, length, height, ports, cells);
+        this(REACTOR, width, length, height, ports, cells, List.of());
+    }
+
+    /** Backward-compatible 6-arg constructor without auxiliary redstone placements. */
+    public PrinterLayout(String kind, int width, int length, int height, int ports, List<String> cells) {
+        this(kind, width, length, height, ports, cells, List.of());
     }
 
     public PrinterLayout {
         kind = ACCELERATOR.equals(kind) ? ACCELERATOR : REACTOR;
         cells = cells == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(cells));
+        extras = extras == null || extras.isEmpty() ? List.of() : List.copyOf(extras);
     }
 
     public boolean isAccelerator() {
@@ -65,7 +97,8 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
         var cells = new ArrayList<String>(layout.width() * layout.length());
         for (int z = 0; z < layout.length(); z++)
             for (int x = 0; x < layout.width(); x++) cells.add(layout.get(x, z).cellId());
-        return new PrinterLayout(ACCELERATOR, layout.width(), layout.length(), 1, 0, List.copyOf(cells));
+        return new PrinterLayout(ACCELERATOR, layout.width(), layout.length(), layout.height(), 0,
+                List.copyOf(cells), layout.extraPlacements());
     }
 
     public BuildableLayout resolveBuildable(int maxReactorSize) {
@@ -82,9 +115,9 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
     }
 
     public AcceleratorLayout resolveAcceleratorDraft() {
-        if (!isAccelerator() || width < 1 || length < 1 || height != 1
+        if (!isAccelerator() || width < 1 || length < 1 || height < 1 || height > MAX_ACCEL_HEIGHT
                 || width > AcceleratorLayout.MAX_DIM || length > AcceleratorLayout.MAX_DIM
-                || cells.size() != width * length) {
+                || cells.size() != width * length || extras.size() > MAX_EXTRAS) {
             return null;
         }
         var layout = new AcceleratorLayout(width, length);
@@ -95,6 +128,19 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
                 if (k == null) return null;
                 layout.set(x, z, k);
             }
+        }
+        if (!extras.isEmpty()) {
+            for (var extra : extras) {
+                if (extra == null || !ALLOWED_ACCEL_EXTRAS.contains(extra.blockId())) return null;
+                if (extra.x() < 0 || extra.x() >= width || extra.y() < 0 || extra.y() >= height
+                        || extra.z() < 0 || extra.z() >= length) {
+                    return null;
+                }
+                if (extra.y() == 0 && layout.get(extra.x(), extra.z()) != AcceleratorParts.Kind.EMPTY) {
+                    return null;
+                }
+            }
+            layout.setExtraPlacements(extras);
         }
         return layout;
     }
@@ -156,15 +202,47 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
             if (index >= size) throw new IllegalArgumentException("Invalid printer block index");
             cells.add(palette.get(index));
         }
-        return new PrinterLayout(kind, w, l, h, ports, List.copyOf(cells));
+        int extraCount = buf.readVarInt();
+        if (extraCount < 0 || extraCount > MAX_EXTRAS) {
+            throw new IllegalArgumentException("Invalid printer extra count: " + extraCount);
+        }
+        if (!ACCELERATOR.equals(kind) && extraCount > 0) {
+            throw new IllegalArgumentException("Reactor blueprint cannot contain auxiliary placements");
+        }
+        var extras = extraCount == 0 ? List.<ReactorLayout.Placement>of() : new ArrayList<ReactorLayout.Placement>(extraCount);
+        for (int i = 0; i < extraCount; i++) {
+            int ex = buf.readVarInt();
+            int ey = buf.readVarInt();
+            int ez = buf.readVarInt();
+            String blockId = buf.readUtf(128);
+            if (!ALLOWED_ACCEL_EXTRAS.contains(blockId)) {
+                throw new IllegalArgumentException("Disallowed auxiliary block: " + blockId);
+            }
+            if (ex < 0 || ex >= w || ey < 0 || ey >= h || ey >= MAX_ACCEL_HEIGHT || ez < 0 || ez >= l) {
+                throw new IllegalArgumentException("Out-of-bounds auxiliary block position");
+            }
+            int propCount = buf.readVarInt();
+            if (propCount < 0 || propCount > MAX_EXTRA_PROPS) {
+                throw new IllegalArgumentException("Invalid auxiliary property count: " + propCount);
+            }
+            Map<String, String> props = propCount == 0 ? Map.of() : new LinkedHashMap<>(propCount);
+            for (int p = 0; p < propCount; p++) {
+                props.put(buf.readUtf(32), buf.readUtf(32));
+            }
+            extras.add(new ReactorLayout.Placement(ex, ey, ez, blockId, props));
+        }
+        return new PrinterLayout(kind, w, l, h, ports, List.copyOf(cells), extras);
     }
 
     public void encode(RegistryFriendlyByteBuf buf) {
         int minPorts = isAccelerator() ? 0 : 1;
         if (width < 1 || width > LIMIT || length < 1 || length > LIMIT || height < 1 || height > LIMIT
                 || ports < minPorts || ports > ReactorLayout.maxEnergyPorts(width, length, height)
-                || cells.size() != width * length) {
+                || cells.size() != width * length || extras.size() > MAX_EXTRAS) {
             throw new IllegalArgumentException("Invalid printer layout");
+        }
+        if (!isAccelerator() && !extras.isEmpty()) {
+            throw new IllegalArgumentException("Reactor blueprint cannot contain auxiliary placements");
         }
         var palette = new LinkedHashMap<String, Integer>();
         for (String cell : cells) {
@@ -182,5 +260,27 @@ public record PrinterLayout(String kind, int width, int length, int height, int 
         buf.writeVarInt(palette.size());
         for (String id : palette.keySet()) buf.writeUtf(id, 128);
         for (String cell : cells) buf.writeByte(palette.get(cell));
+        buf.writeVarInt(extras.size());
+        for (var extra : extras) {
+            if (extra == null || !ALLOWED_ACCEL_EXTRAS.contains(extra.blockId())) {
+                throw new IllegalArgumentException("Disallowed auxiliary block");
+            }
+            if (extra.x() < 0 || extra.x() >= width || extra.y() < 0 || extra.y() >= height
+                    || extra.y() >= MAX_ACCEL_HEIGHT || extra.z() < 0 || extra.z() >= length) {
+                throw new IllegalArgumentException("Out-of-bounds auxiliary block position");
+            }
+            buf.writeVarInt(extra.x());
+            buf.writeVarInt(extra.y());
+            buf.writeVarInt(extra.z());
+            buf.writeUtf(extra.blockId(), 128);
+            int propCount = Math.min(extra.properties().size(), MAX_EXTRA_PROPS);
+            buf.writeVarInt(propCount);
+            int written = 0;
+            for (var entry : extra.properties().entrySet()) {
+                if (written++ >= propCount) break;
+                buf.writeUtf(entry.getKey(), 32);
+                buf.writeUtf(entry.getValue(), 32);
+            }
+        }
     }
 }

@@ -43,24 +43,61 @@ public final class AcceleratorSimulation {
         INVALID_NO_ENTRY_RING
     }
 
+    /** Exact replica of Oritech {@code AcceleratorParticleLogic.update()}: 1 tick = 1/20 second. */
+    public static final float TICK_DELTA_TIME = 0.05f;
+
+    /**
+     * Realistic vanilla redstone + dropper propagation window (game ticks) for a co-located
+     * Sensor → Comparator (2t) → Threshold Repeater (2t) → Dropper (4t) → Controller spawn (1t)
+     * plus 1t Sensor BE flush and 2t lap/collision safety margin.
+     */
+    public static final int DEFAULT_REDSTONE_DELAY_TICKS = 12;
+
     public record SimParams(
             int targetSpeed,
             InjectionMode injectionMode,
             SwitchOverride switchOverride,
             boolean fullSpeedPerBeam,
             int maxTicks,
-            int maxLaps
+            int maxLaps,
+            int redstoneDelayTicks,
+            boolean quantizeToComparator
     ) {
+        public SimParams(
+                int targetSpeed,
+                InjectionMode injectionMode,
+                SwitchOverride switchOverride,
+                boolean fullSpeedPerBeam,
+                int maxTicks,
+                int maxLaps
+        ) {
+            this(targetSpeed, injectionMode, switchOverride, fullSpeedPerBeam, maxTicks, maxLaps, 0, false);
+        }
+
         public SimParams {
             targetSpeed = Math.clamp(targetSpeed, 1, 100_000);
             injectionMode = injectionMode == null ? InjectionMode.DELAYED_COLLIDER : injectionMode;
             switchOverride = switchOverride == null ? SwitchOverride.AUTO_AT_TARGET : switchOverride;
-            maxTicks = Math.clamp(maxTicks, 1, 20_000);
+            maxTicks = Math.clamp(maxTicks, 1, 40_000);
             maxLaps = Math.max(0, maxLaps);
+            redstoneDelayTicks = Math.clamp(redstoneDelayTicks, 0, 400);
         }
 
         public static SimParams forTarget(int targetSpeed, InjectionMode mode) {
-            return new SimParams(targetSpeed, mode, SwitchOverride.AUTO_AT_TARGET, false, 6_000, 0);
+            return new SimParams(targetSpeed, mode, SwitchOverride.AUTO_AT_TARGET, false, 12_000, 0, 0, false);
+        }
+
+        public static SimParams realisticRedstone(
+                int targetSpeed,
+                InjectionMode mode,
+                SwitchOverride switchOverride,
+                boolean fullSpeedPerBeam,
+                int maxTicks,
+                int maxLaps,
+                int redstoneDelayTicks
+        ) {
+            return new SimParams(targetSpeed, mode, switchOverride, fullSpeedPerBeam, maxTicks, maxLaps,
+                    redstoneDelayTicks, true);
         }
     }
 
@@ -76,6 +113,7 @@ public final class AcceleratorSimulation {
             int lapsCompleted,
             long totalMotorRf,
             long peakSingleMotorRf,
+            long peakMotorRfPerTick,
             boolean motorBufferExceeded,
             int maxSensorComparator,
             int targetSensorComparator,
@@ -94,6 +132,10 @@ public final class AcceleratorSimulation {
 
         public double averageRfPerTick() {
             return ticksElapsed <= 0 ? 0.0 : (double) totalMotorRf / ticksElapsed;
+        }
+
+        public boolean singleTickMotorOverload(long motorCapacity) {
+            return motorCapacity > 0L && peakMotorRfPerTick > motorCapacity;
         }
 
         public boolean isSuccess(int targetSpeed) {
@@ -168,8 +210,8 @@ public final class AcceleratorSimulation {
             this.lastGateZ = entryZ;
             this.nextGateX = nextX;
             this.nextGateZ = nextZ;
-            this.lastBendDist = 0f;
-            this.lastBendDist2 = 0f;
+            this.lastBendDist = 15_000.0f;
+            this.lastBendDist2 = 15_000.0f;
         }
     }
 
@@ -178,7 +220,7 @@ public final class AcceleratorSimulation {
     public static Result simulate(AcceleratorLayout layout, AcceleratorConfig config, SimParams params) {
         AcceleratorConfig cfg = config == null ? AcceleratorConfig.DEFAULT : config;
         SimParams p = params == null ? SimParams.forTarget(500, InjectionMode.DELAYED_COLLIDER) : params;
-        int targetComp = AcceleratorConfig.sensorComparatorOutput(p.targetSpeed());
+        int targetComp = AcceleratorConfig.guaranteedTriggerComparator(p.targetSpeed());
 
         if (layout == null) {
             return invalid(Status.INVALID_NO_CONTROLLER, targetComp);
@@ -239,7 +281,7 @@ public final class AcceleratorSimulation {
             for (ControllerInfo c : validControllers) {
                 SimParticle sp = spawnParticle(c, gates, cfg);
                 if (sp == null) {
-                    return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, false,
+                    return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, 0L, false,
                             0, targetComp, 0L, 0, 0, new BlockPos(c.entryX, 0, c.entryZ), null, 0f, 0f, List.of());
                 }
                 active.add(sp);
@@ -249,7 +291,7 @@ public final class AcceleratorSimulation {
             ControllerInfo first = validControllers.getFirst();
             SimParticle sp = spawnParticle(first, gates, cfg);
             if (sp == null) {
-                return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, false,
+                return new Result(Status.DERAILED_NO_GATE, 1L, 0L, 0, 0, 0L, 0L, 0L, false,
                         0, targetComp, 0L, 0, 0, new BlockPos(first.entryX, 0, first.entryZ), null, 0f, 0f, List.of());
             }
             active.add(sp);
@@ -258,32 +300,53 @@ public final class AcceleratorSimulation {
         long peakSpeed = 1L;
         long totalMotorRf = 0L;
         long peakSingleMotorRf = 0L;
+        long peakMotorRfPerTick = 0L;
         boolean motorBufferExceeded = false;
         double maxSensorSpeed = 0.0;
         var motorRfByPos = new HashMap<Long, Long>();
+        var tickMotorRfByPos = new HashMap<Long, Long>();
         var frames = new ArrayList<Frame>();
         var tickOccupied = new HashMap<Long, SimParticle>();
 
         long delayThreshold = p.fullSpeedPerBeam() ? p.targetSpeed() : Math.max(1L, p.targetSpeed() - 1L);
+        boolean hasSensor = layout.count(AcceleratorParts.Kind.SENSOR) > 0;
+        boolean useRedstoneTiming = (p.quantizeToComparator() || p.redstoneDelayTicks() > 0)
+                && (mode == InjectionMode.DELAYED_COLLIDER
+                || (mode == InjectionMode.SINGLE_BEAM_SWITCH && p.switchOverride() == SwitchOverride.AUTO_AT_TARGET));
+        long baseThreshold = mode == InjectionMode.SINGLE_BEAM_SWITCH ? p.targetSpeed() : delayThreshold;
+        long effectiveTriggerSpeed = p.quantizeToComparator()
+                ? Math.max(baseThreshold, AcceleratorConfig.minSpeedForComparator(targetComp))
+                : baseThreshold;
+        int triggerTick = -1;
         int maxLaps = p.maxLaps();
         int maxTicks = p.maxTicks();
         int stallTicks = 0;
         long lastTickPeak = 1L;
+        int frameStride = 1;
 
         // Record initial frame
         frames.add(snapshotFrame(0, active));
 
         for (int tick = 1; tick <= maxTicks; tick++) {
             tickOccupied.clear();
+            tickMotorRfByPos.clear();
 
-            // Delayed collider: inject second beam once primary beam reaches threshold
+            if (useRedstoneTiming && triggerTick < 0 && (!p.quantizeToComparator() || !hasSensor)
+                    && active.getFirst().velocity >= effectiveTriggerSpeed) {
+                triggerTick = tick;
+            }
+
+            // Delayed collider: inject second beam once primary beam reaches threshold (and redstone delay completes)
             if (mode == InjectionMode.DELAYED_COLLIDER && !secondInjected && validControllers.size() >= 2) {
-                if (active.getFirst().velocity >= delayThreshold) {
+                boolean readyToInject = useRedstoneTiming
+                        ? (triggerTick >= 0 && (tick - triggerTick) >= p.redstoneDelayTicks())
+                        : (active.getFirst().velocity >= delayThreshold);
+                if (readyToInject) {
                     ControllerInfo second = validControllers.get(1);
                     SimParticle sp2 = spawnParticle(second, gates, cfg);
                     if (sp2 == null) {
                         return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
-                                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                                 AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                                 0L, 0, 0, new BlockPos(second.entryX, 0, second.entryZ), null, 0f, 0f, List.copyOf(frames));
                     }
@@ -295,18 +358,20 @@ public final class AcceleratorSimulation {
             boolean switchesPowered = switch (p.switchOverride()) {
                 case ALWAYS_STRAIGHT -> true;
                 case ALWAYS_BENT -> false;
-                case AUTO_AT_TARGET -> mode == InjectionMode.SINGLE_BEAM_SWITCH && peakSpeed >= p.targetSpeed();
+                case AUTO_AT_TARGET -> mode == InjectionMode.SINGLE_BEAM_SWITCH && (useRedstoneTiming
+                        ? (triggerTick >= 0 && (tick - triggerTick) >= p.redstoneDelayTicks())
+                        : (peakSpeed >= p.targetSpeed()));
             };
 
             for (SimParticle sp : active) {
                 if (!sp.alive) continue;
-                float remaining = (float) sp.velocity;
+                float remaining = (float) sp.velocity * TICK_DELTA_TIME;
                 SimParticle collidedWith = null;
                 var sharedGates = new ArrayList<Long>();
 
                 // Cap inner loop to prevent pathological zero-length infinite loops
                 int safetySteps = 0;
-                while (remaining > 0.1f && safetySteps++ < 20_000) {
+                while (remaining > 0.001f && safetySteps++ < 20_000) {
                     double targetX = sp.nextGateX + 0.5;
                     double targetZ = sp.nextGateZ + 0.5;
                     double dx = targetX - sp.posX;
@@ -339,11 +404,11 @@ public final class AcceleratorSimulation {
                         if (reachedGate == null) {
                             if (collidedWith != null) {
                                 return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
-                                        peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                        peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded, maxSensorSpeed, targetComp,
                                         collectors, cfg, frames);
                             }
                             return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
-                                    totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                    totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                                     AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                                     0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null, 0f, 0f, List.copyOf(frames));
                         }
@@ -355,18 +420,18 @@ public final class AcceleratorSimulation {
                         if (nextGate == null) {
                             if (collidedWith != null) {
                                 return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
-                                        peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                        peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded, maxSensorSpeed, targetComp,
                                         collectors, cfg, frames);
                             }
                             if (mode == InjectionMode.SINGLE_BEAM_SWITCH && switchesPowered && sp.velocity >= p.targetSpeed()) {
                                 frames.add(snapshotFrame(tick, active));
                                 return new Result(Status.EJECTED_AT_TARGET, Math.max(peakSpeed, sp.velocity), 0L,
-                                        tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                        tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                                         AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                                         0L, 0, 0, null, new BlockPos(reachedX, 0, reachedZ), 0f, 0f, List.copyOf(frames));
                             }
                             return new Result(Status.DERAILED_NO_GATE, peakSpeed, 0L, tick, maxLaps(active),
-                                    totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                    totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                                     AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                                     0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null, 0f, 0f, List.copyOf(frames));
                         }
@@ -378,11 +443,11 @@ public final class AcceleratorSimulation {
                             if (bendDist <= reqBend) {
                                 if (collidedWith != null) {
                                     return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
-                                            peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                                            peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded, maxSensorSpeed, targetComp,
                                             collectors, cfg, frames);
                                 }
                                 return new Result(Status.DERAILED_FAST, peakSpeed, 0L, tick, maxLaps(active),
-                                        totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                                        totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                                         AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                                         0L, 0, 0, new BlockPos(reachedX, 0, reachedZ), null,
                                         bendDist, reqBend, List.copyOf(frames));
@@ -399,15 +464,27 @@ public final class AcceleratorSimulation {
                             long mTotal = motorRfByPos.merge(mKey, cost, Long::sum);
                             if (mTotal > peakSingleMotorRf) peakSingleMotorRf = mTotal;
                             if (mTotal > cfg.motorRfCapacity()) motorBufferExceeded = true;
+                            long mTick = tickMotorRfByPos.merge(mKey, cost, Long::sum);
+                            if (mTick > peakMotorRfPerTick) peakMotorRfPerTick = mTick;
                             sp.velocity += 1L;
                             if (sp.velocity > peakSpeed) peakSpeed = sp.velocity;
                             if (mode == InjectionMode.SINGLE_BEAM_SWITCH
                                     && p.switchOverride() == SwitchOverride.AUTO_AT_TARGET
+                                    && !useRedstoneTiming
                                     && peakSpeed >= p.targetSpeed()) {
                                 switchesPowered = true;
                             }
                         } else if (reachedGate.kind == AcceleratorParts.Kind.SENSOR) {
                             if (sp.velocity > maxSensorSpeed) maxSensorSpeed = sp.velocity;
+                            if (useRedstoneTiming && p.quantizeToComparator() && sp.owner.index == 0
+                                    && triggerTick < 0 && sp.velocity >= effectiveTriggerSpeed) {
+                                triggerTick = tick;
+                                if (mode == InjectionMode.SINGLE_BEAM_SWITCH
+                                        && p.switchOverride() == SwitchOverride.AUTO_AT_TARGET
+                                        && p.redstoneDelayTicks() == 0) {
+                                    switchesPowered = true;
+                                }
+                            }
                         }
 
                         sp.gatesCrossed++;
@@ -424,19 +501,27 @@ public final class AcceleratorSimulation {
 
                 if (collidedWith != null) {
                     return buildCollision(sp, collidedWith, sharedGates, tick, active, totalMotorRf,
-                            peakSingleMotorRf, motorBufferExceeded, maxSensorSpeed, targetComp,
+                            peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded, maxSensorSpeed, targetComp,
                             collectors, cfg, frames);
                 }
             }
 
-            if (frames.size() < 240 || tick % Math.max(1, maxTicks / 160) == 0) {
+            if (tick % frameStride == 0) {
                 frames.add(snapshotFrame(tick, active));
+                if (frames.size() >= 360) {
+                    var thinned = new ArrayList<Frame>(184);
+                    for (int i = 0; i < frames.size(); i += 2) {
+                        thinned.add(frames.get(i));
+                    }
+                    frames = thinned;
+                    frameStride *= 2;
+                }
             }
 
             if (mode == InjectionMode.SINGLE_BEAM_LOOP && peakSpeed >= p.targetSpeed()) {
                 if (frames.isEmpty() || frames.getLast().tick() != tick) frames.add(snapshotFrame(tick, active));
                 return new Result(Status.TARGET_REACHED, peakSpeed, 0L, tick, maxLaps(active),
-                        totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                        totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                         AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                         0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
             }
@@ -445,7 +530,7 @@ public final class AcceleratorSimulation {
                 return new Result(
                         mode == InjectionMode.SINGLE_BEAM_LOOP && peakSpeed >= p.targetSpeed()
                                 ? Status.TARGET_REACHED : Status.TIMEOUT,
-                        peakSpeed, 0L, tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                        peakSpeed, 0L, tick, maxLaps(active), totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                         AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                         0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
             }
@@ -455,7 +540,7 @@ public final class AcceleratorSimulation {
                 stallTicks++;
                 if (stallTicks > 200 && maxLaps(active) >= 2 && peakSpeed < p.targetSpeed()) {
                     return new Result(Status.STALLED_NO_MOTORS, peakSpeed, 0L, tick, maxLaps(active),
-                            totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                            totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                             AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                             0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
                 }
@@ -466,13 +551,13 @@ public final class AcceleratorSimulation {
         }
 
         return new Result(Status.TIMEOUT, peakSpeed, 0L, maxTicks, maxLaps(active),
-                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                 AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                 0L, 0, 0, null, null, 0f, 0f, List.copyOf(frames));
     }
 
     private static Result invalid(Status status, int targetComp) {
-        return new Result(status, 0L, 0L, 0, 0, 0L, 0L, false, 0, targetComp, 0L, 0, 0, null, null, 0f, 0f, List.of());
+        return new Result(status, 0L, 0L, 0, 0, 0L, 0L, 0L, false, 0, targetComp, 0L, 0, 0, null, null, 0f, 0f, List.of());
     }
 
     private static SimParticle spawnParticle(ControllerInfo ctrl, Map<Long, GateInfo> gates, AcceleratorConfig cfg) {
@@ -494,7 +579,7 @@ public final class AcceleratorSimulation {
 
     private static Result buildCollision(
             SimParticle p1, SimParticle p2, List<Long> sharedGates, int tick, List<SimParticle> active,
-            long totalMotorRf, long peakSingleMotorRf, boolean motorBufferExceeded,
+            long totalMotorRf, long peakSingleMotorRf, long peakMotorRfPerTick, boolean motorBufferExceeded,
             double maxSensorSpeed, int targetComp, List<GateInfo> collectors,
             AcceleratorConfig cfg, List<Frame> frames
     ) {
@@ -548,7 +633,7 @@ public final class AcceleratorSimulation {
 
         frames.add(snapshotFrame(tick, active));
         return new Result(Status.COLLIDED, peak, collisionEnergy, tick, maxLaps(active),
-                totalMotorRf, peakSingleMotorRf, motorBufferExceeded,
+                totalMotorRf, peakSingleMotorRf, peakMotorRfPerTick, motorBufferExceeded,
                 AcceleratorConfig.sensorComparatorOutput(maxSensorSpeed), targetComp,
                 recoveredRf, raysCaught, maxRange, null, collisionPos, 0f, 0f, List.copyOf(frames));
     }

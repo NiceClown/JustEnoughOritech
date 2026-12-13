@@ -55,15 +55,19 @@ public final class AcceleratorWorkbench {
     public int playbackFrameIndex;
     public int blockScrollOffset;
 
-    // 3D PiP preview state
-    public final Quaternionf previewOrientation = new Quaternionf().rotateX(0.78f).rotateY(0.62f).normalize();
-    public float previewZoom = 1.06f;
+    // 3D PiP preview state (slight tilt top-down, pan-first controls for flat accelerators)
+    public final Quaternionf previewOrientation = AssemblyPreview.defaultAcceleratorOrientation();
+    public float previewZoom = 1.0f;
+    public float previewPanX, previewPanZ;
     public boolean showBeam3d = true;
     public String blueprintName = "";
+    private boolean autoNamedBlueprint = true;
 
     // Simulation result & async designer state
     public AcceleratorSimulation.Result simulation;
+    public AcceleratorDesigner.Result lastDesignResult;
     public Component designStatus;
+    public boolean designStatusWarning;
     public String issue;
     private int revision;
     private boolean initializedStarter;
@@ -93,6 +97,8 @@ public final class AcceleratorWorkbench {
                 ClientRuntimeConfig.acceleratorConfig());
         layout.replaceWith(starter.layout());
         blueprintName = "Starter 500J";
+        autoNamedBlueprint = true;
+        resetPreviewView();
         revision++;
         resimulate();
     }
@@ -130,9 +136,11 @@ public final class AcceleratorWorkbench {
         inputsSnapshot = null;
         issue = null;
         simulation = null;
+        lastDesignResult = null;
         playing = false;
         playbackFrameIndex = 0;
         designStatus = null;
+        designStatusWarning = false;
     }
 
     public List<ReactorConfigPayload.CollisionRecipe> recipes() {
@@ -275,12 +283,16 @@ public final class AcceleratorWorkbench {
         panX = 0f;
         panZ = 0f;
         gridZoom = 1.0f;
+        previewPanX = 0f;
+        previewPanZ = 0f;
         markModified();
     }
 
     public void clearLayout() {
         pushUndo();
         layout.clear();
+        previewPanX = 0f;
+        previewPanZ = 0f;
         markModified();
     }
 
@@ -289,32 +301,82 @@ public final class AcceleratorWorkbench {
         pushUndo();
         layout.replaceWith(loaded);
         blueprintName = name == null ? "" : name;
+        autoNamedBlueprint = false;
         panX = 0f;
         panZ = 0f;
         gridZoom = 1.0f;
+        resetPreviewView();
         initializedStarter = true;
         markModified();
     }
 
     public void resetPreviewView() {
-        previewOrientation.set(new Quaternionf().rotateX(0.78f).rotateY(0.62f).normalize());
-        previewZoom = 1.06f;
+        previewOrientation.set(AssemblyPreview.defaultAcceleratorOrientation());
+        previewZoom = 1.0f;
+        previewPanX = 0f;
+        previewPanZ = 0f;
+    }
+
+    /** Centers and zooms the 3D preview directly onto a specific 0-based grid cell {@code (cellX, cellZ)}. */
+    public void focusPreviewOn(int cellX, int cellZ, float targetZoom) {
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        for (int z = 0; z < layout.length(); z++) {
+            for (int x = 0; x < layout.width(); x++) {
+                if (layout.get(x, z) != AcceleratorParts.Kind.EMPTY) {
+                    if (x < minX) minX = x;
+                    if (x + 1 > maxX) maxX = x + 1;
+                    if (z < minZ) minZ = z;
+                    if (z + 1 > maxZ) maxZ = z + 1;
+                }
+            }
+        }
+        if (minX == Integer.MAX_VALUE) {
+            minX = 0;
+            maxX = Math.max(1, layout.width());
+            minZ = 0;
+            maxZ = Math.max(1, layout.length());
+        }
+        float baseCx = (minX + maxX) * 0.5f;
+        float baseCz = (minZ + maxZ) * 0.5f;
+        float halfW = Math.max(1f, (maxX - minX) * 0.5f);
+        float halfL = Math.max(1f, (maxZ - minZ) * 0.5f);
+        previewPanX = Math.clamp((cellX + 0.5f) - baseCx, -halfW, halfW);
+        previewPanZ = Math.clamp((cellZ + 0.5f) - baseCz, -halfL, halfL);
+        previewZoom = AssemblyPreview.clampAcceleratorZoom(targetZoom);
     }
 
     public void markModified() {
         revision++;
         designStatus = null;
+        designStatusWarning = false;
+        lastDesignResult = null;
         playbackFrameIndex = 0;
         resimulate();
     }
 
     public void resimulate() {
-        if (layout.totalBlocks() == 0) {
+        if (layout.trackBlocks() == 0) {
             simulation = null;
             return;
         }
+        int target = effectiveTargetSpeed();
+        boolean usesSensorTrigger = layout.count(AcceleratorParts.Kind.SENSOR) > 0
+                && (injectionMode == AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER
+                || (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH
+                && switchOverride == AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET));
+        int extraDelayTicks = 0;
+        if (usesSensorTrigger && target > 15_000) {
+            for (var p : layout.extraPlacements()) {
+                if ("minecraft:repeater".equals(p.blockId()) && "4".equals(p.properties().get("delay"))) {
+                    extraDelayTicks += 8;
+                }
+            }
+        }
+        int redstoneDelay = usesSensorTrigger ? AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS + extraDelayTicks : 0;
         var params = new AcceleratorSimulation.SimParams(
-                effectiveTargetSpeed(), injectionMode, switchOverride, fullSpeedPerBeam, 8_000, maxSimLaps);
+                target, injectionMode, switchOverride, fullSpeedPerBeam, 16_000, maxSimLaps,
+                redstoneDelay, usesSensorTrigger);
         simulation = AcceleratorSimulation.simulate(layout, ClientRuntimeConfig.acceleratorConfig(), params);
         playbackFrameIndex = 0;
     }
@@ -352,19 +414,36 @@ public final class AcceleratorWorkbench {
                 designing = false;
                 if (error != null || result == null || result.layout() == null) {
                     designStatus = Component.translatable("gui.just_enough_oritech.accel.design_unmet");
+                    designStatusWarning = true;
+                    lastDesignResult = null;
                     return;
                 }
                 pushUndo();
                 layout.replaceWith(result.layout());
                 simulation = result.simulation();
+                lastDesignResult = result;
                 revision++;
                 panX = 0f;
                 panZ = 0f;
                 gridZoom = 1.0f;
+                resetPreviewView();
                 playbackFrameIndex = 0;
                 playing = true;
-                designStatus = Component.translatable(result.statusKey(),
-                        result.layout().width(), result.layout().length(), result.motorCount());
+                if (autoNamedBlueprint || blueprintName == null || blueprintName.isBlank()) {
+                    String unit = request.goalMode() == AcceleratorDesigner.GoalMode.COLLISION_RECIPE ? "J" : "m/s";
+                    blueprintName = request.targetValue() + unit + " " + result.layout().width() + "x" + result.layout().length();
+                    autoNamedBlueprint = true;
+                }
+                if (result.timeLimitMissed()) {
+                    String reqSec = String.format(java.util.Locale.ROOT, "%.1f", result.requestedMaxTicks() / 20.0);
+                    String gotSec = String.format(java.util.Locale.ROOT, "%.1f", result.simulation().secondsElapsed());
+                    designStatus = Component.translatable("gui.just_enough_oritech.accel.design_time_impossible", reqSec, gotSec);
+                    designStatusWarning = true;
+                } else {
+                    designStatus = Component.translatable(result.statusKey(),
+                            result.layout().width(), result.layout().length(), result.motorCount());
+                    designStatusWarning = !result.exactConstraintsMet();
+                }
             });
         });
     }

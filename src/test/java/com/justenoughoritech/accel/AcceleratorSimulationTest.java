@@ -125,4 +125,19 @@ class AcceleratorSimulationTest {
         assertTrue(designed.simulation().collisionEnergy() >= 2500);
         assertTrue(designed.simulation().tachyonMaxRange() > 0);
     }
+
+    @Test
+    void realOritechDeltaTime005fMatchesOneMeterPerSecondStartupPhysics() {
+        // Under real Oritech 2.0.0 AcceleratorParticleLogic.update(): remaining = velocity * 0.05f blocks/tick.
+        // Starting at v=1 m/s, crossing even 1 single block to the first adjacent motor takes 18 ticks (0.9s),
+        // because distToNext starts at 1.0 and reach threshold is distToNext - 0.1 (0.90 / 0.05 = 18 ticks).
+        var ring = AcceleratorDesigner.buildOctagon(5, 1, 12,
+                AcceleratorDesigner.Request.compactCollider(10), AcceleratorConfig.DEFAULT);
+        var sim = AcceleratorSimulation.simulate(ring, AcceleratorConfig.DEFAULT,
+                new AcceleratorSimulation.SimParams(2, AcceleratorSimulation.InjectionMode.SINGLE_BEAM_LOOP,
+                        AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET, false, 200, 0));
+        assertEquals(AcceleratorSimulation.Status.TARGET_REACHED, sim.status());
+        assertTrue(sim.ticksElapsed() >= 18,
+                "Reaching v=2 from v=1 at 0.05 blocks/tick must take at least 18 ticks, got " + sim.ticksElapsed());
+    }
 }

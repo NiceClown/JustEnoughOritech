@@ -22,7 +22,7 @@ import static com.justenoughoritech.client.SimulatorWidget.tr;
  */
 public final class AcceleratorAutoDesignScreen extends Screen {
     private static final AcceleratorWorkbench WB = AcceleratorWorkbench.INSTANCE;
-    private static final int PANEL_W = 356, PANEL_H = 238;
+    private static final int PANEL_W = 356, PANEL_H = 234;
 
     private final Screen parent;
     private final TextViewport text = new TextViewport();
@@ -34,6 +34,7 @@ public final class AcceleratorAutoDesignScreen extends Screen {
     private AcceleratorDesigner.Priority priority;
     private boolean includeSensor;
     private boolean includeTachyon;
+    private boolean includeRedstone;
 
     // Draft field values preserved across child-screen (TargetPicker) init() re-entries
     private String speedDraft;
@@ -43,26 +44,69 @@ public final class AcceleratorAutoDesignScreen extends Screen {
     private String maxFootprintDraft;
 
     private EditBox speedBox, timeSecBox, maxLapsBox, maxMotorsBox, maxFootprintBox;
-    private OritechButton goalBtn, targetPickerBtn, planBtn, priorityBtn, sensorBtn, tachyonBtn;
+    private OritechButton goalBtn, targetPickerBtn, planBtn, priorityBtn, sensorBtn, tachyonBtn, redstoneBtn;
     private Component errorText = Component.empty();
+
+    record InitialDraft(
+            AcceleratorDesigner.GoalMode goalMode,
+            int recipeIndex,
+            int targetSpeed,
+            AcceleratorDesigner.InjectionPlan injectionPlan,
+            AcceleratorDesigner.Priority priority,
+            boolean includeSensor,
+            boolean includeTachyon,
+            boolean includeRedstone,
+            String timeSecDraft,
+            String maxLapsDraft,
+            String maxMotorsDraft,
+            String maxFootprintDraft
+    ) {}
+
+    static InitialDraft resolveInitialDraft(AcceleratorWorkbench wb) {
+        var prev = wb.lastRequest;
+        var mode = wb.goalMode != null ? wb.goalMode : AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
+        int recipeIdx = wb.selectedRecipeIndex;
+        int initSpeed = Math.max(1, wb.effectiveTargetSpeed());
+        var plan = switch (wb.injectionMode) {
+            case DELAYED_COLLIDER -> AcceleratorDesigner.InjectionPlan.AUTO_DELAYED;
+            case SIMULTANEOUS_COLLIDER -> AcceleratorDesigner.InjectionPlan.SIMULTANEOUS;
+            case SINGLE_BEAM_SWITCH -> AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR;
+            case SINGLE_BEAM_LOOP -> (prev != null && prev.goalMode() == mode)
+                    ? prev.injectionPlan()
+                    : AcceleratorDesigner.Request.defaultPlan(mode);
+        };
+        var prio = prev != null ? prev.priority() : AcceleratorDesigner.Priority.BALANCED;
+        boolean redstone = prev != null && wb.lastDesignResult != null
+                ? prev.includeRedstone()
+                : ClientPreferences.INSTANCE.autoDesignRedstone();
+        boolean sensor = redstone && plan != AcceleratorDesigner.InjectionPlan.SIMULTANEOUS
+                ? true
+                : (prev == null || prev.includeSensor());
+        boolean tachyon = prev != null && prev.includeTachyonCollectors();
+        String timeSec = prev != null && prev.maxRampTicks() > 0 ? Integer.toString(Math.max(1, prev.maxRampTicks() / 20)) : "";
+        String maxLaps = prev != null && prev.maxLaps() > 0 ? Integer.toString(prev.maxLaps()) : "";
+        String maxMotors = prev != null && prev.maxMotors() > 0 ? Integer.toString(prev.maxMotors()) : "";
+        String maxFootprint = prev != null ? Integer.toString(prev.maxFootprint()) : "64";
+        return new InitialDraft(mode, recipeIdx, initSpeed, plan, prio, sensor, tachyon, redstone,
+                timeSec, maxLaps, maxMotors, maxFootprint);
+    }
 
     public AcceleratorAutoDesignScreen(Screen parent) {
         super(tr("accel.auto_title"));
         this.parent = parent;
-        var prev = WB.lastRequest;
-        this.goalMode = prev != null ? prev.goalMode() : WB.goalMode;
-        this.recipeIndex = WB.selectedRecipeIndex;
-        this.injectionPlan = prev != null ? prev.injectionPlan() : AcceleratorDesigner.Request.defaultPlan(goalMode);
-        this.priority = prev != null ? prev.priority() : AcceleratorDesigner.Priority.BALANCED;
-        this.includeSensor = prev == null || prev.includeSensor();
-        this.includeTachyon = prev != null && prev.includeTachyonCollectors();
-
-        int initSpeed = prev != null ? prev.targetValue() : WB.effectiveTargetSpeed();
-        this.speedDraft = Integer.toString(initSpeed);
-        this.timeSecDraft = prev != null && prev.maxRampTicks() > 0 ? Integer.toString(Math.max(1, prev.maxRampTicks() / 20)) : "";
-        this.maxLapsDraft = prev != null && prev.maxLaps() > 0 ? Integer.toString(prev.maxLaps()) : "";
-        this.maxMotorsDraft = prev != null && prev.maxMotors() > 0 ? Integer.toString(prev.maxMotors()) : "";
-        this.maxFootprintDraft = prev != null ? Integer.toString(prev.maxFootprint()) : "64";
+        var draft = resolveInitialDraft(WB);
+        this.goalMode = draft.goalMode();
+        this.recipeIndex = draft.recipeIndex();
+        this.injectionPlan = draft.injectionPlan();
+        this.priority = draft.priority();
+        this.includeSensor = draft.includeSensor();
+        this.includeTachyon = draft.includeTachyon();
+        this.includeRedstone = draft.includeRedstone();
+        this.speedDraft = Integer.toString(draft.targetSpeed());
+        this.timeSecDraft = draft.timeSecDraft();
+        this.maxLapsDraft = draft.maxLapsDraft();
+        this.maxMotorsDraft = draft.maxMotorsDraft();
+        this.maxFootprintDraft = draft.maxFootprintDraft();
     }
 
     @Override
@@ -73,31 +117,31 @@ public final class AcceleratorAutoDesignScreen extends Screen {
 
         // Row 1: Goal Mode + Clickable Scrollable Target Picker Button (replaces < > arrows)
         goalBtn = addRenderableWidget(new OritechButton(
-                left + 8, top + 34, 134, 18,
+                left + 8, top + 31, 134, 17,
                 goalLabel(), OritechTheme.ButtonStyle.DARK, tr("accel.auto.goal_tip"),
                 b -> cycleGoal()));
 
         targetPickerBtn = addRenderableWidget(new OritechButton(
-                left + 146, top + 34, 202, 18,
+                left + 146, top + 31, 202, 17,
                 Component.empty(), OritechTheme.ButtonStyle.DARK, tr("accel.picker.open_tip"),
                 b -> openTargetPicker()));
 
         // Row 2: Target Speed/Energy + Injection Topology
-        speedBox = addNumericBox(left + 8, top + 68, 98, 15, speedDraft, 6);
+        speedBox = addNumericBox(left + 8, top + 61, 98, 15, speedDraft, 6);
         speedBox.setResponder(v -> speedDraft = v);
         planBtn = addRenderableWidget(new OritechButton(
-                left + 114, top + 68, 234, 16,
+                left + 114, top + 61, 234, 15,
                 planLabel(), OritechTheme.ButtonStyle.DARK, tr("accel.auto.plan_tip"),
                 b -> cyclePlan()));
 
         // Row 3: Flexible Constraints (Max Time sec, Max Laps, Max Motors, Max Footprint)
-        timeSecBox = addNumericBox(left + 8, top + 102, 78, 15, timeSecDraft, 4);
+        timeSecBox = addNumericBox(left + 8, top + 90, 78, 15, timeSecDraft, 4);
         timeSecBox.setResponder(v -> timeSecDraft = v);
-        maxLapsBox = addNumericBox(left + 94, top + 102, 78, 15, maxLapsDraft, 4);
+        maxLapsBox = addNumericBox(left + 94, top + 90, 78, 15, maxLapsDraft, 4);
         maxLapsBox.setResponder(v -> maxLapsDraft = v);
-        maxMotorsBox = addNumericBox(left + 180, top + 102, 78, 15, maxMotorsDraft, 3);
+        maxMotorsBox = addNumericBox(left + 180, top + 90, 78, 15, maxMotorsDraft, 3);
         maxMotorsBox.setResponder(v -> maxMotorsDraft = v);
-        maxFootprintBox = addNumericBox(left + 266, top + 102, 82, 15, maxFootprintDraft, 3);
+        maxFootprintBox = addNumericBox(left + 266, top + 90, 82, 15, maxFootprintDraft, 3);
         maxFootprintBox.setResponder(v -> maxFootprintDraft = v);
 
         timeSecBox.setHint(tr("accel.auto.auto_hint"));
@@ -106,21 +150,25 @@ public final class AcceleratorAutoDesignScreen extends Screen {
 
         // Row 4: Optimization Priority + Optional Modules
         priorityBtn = addRenderableWidget(new OritechButton(
-                left + 8, top + 136, 126, 16,
+                left + 8, top + 118, 126, 15,
                 priorityLabel(), OritechTheme.ButtonStyle.DARK, tr("accel.auto.priority_tip"),
                 b -> cyclePriority()));
 
         sensorBtn = addRenderableWidget(new OritechButton(
-                left + 140, top + 136, 100, 16,
+                left + 140, top + 118, 100, 15,
                 sensorLabel(), includeSensor ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
                 tr("accel.auto.sensor_tip"),
                 b -> {
                     includeSensor = !includeSensor;
+                    if (!includeSensor && includeRedstone && injectionPlan != AcceleratorDesigner.InjectionPlan.SIMULTANEOUS) {
+                        includeRedstone = false;
+                        ClientPreferences.INSTANCE.setAutoDesignRedstone(false);
+                    }
                     refreshButtons();
                 }));
 
         tachyonBtn = addRenderableWidget(new OritechButton(
-                left + 244, top + 136, 104, 16,
+                left + 244, top + 118, 104, 15,
                 tachyonLabel(), includeTachyon ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
                 tr("accel.auto.tachyon_tip"),
                 b -> {
@@ -128,13 +176,27 @@ public final class AcceleratorAutoDesignScreen extends Screen {
                     refreshButtons();
                 }));
 
+        // Row 5: Plug-and-Play Vanilla Auto-Redstone Toggle
+        redstoneBtn = addRenderableWidget(new OritechButton(
+                left + 8, top + 136, PANEL_W - 16, 16,
+                redstoneLabel(), includeRedstone ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
+                tr("accel.auto.redstone_tip"),
+                b -> {
+                    includeRedstone = !includeRedstone;
+                    if (includeRedstone && injectionPlan != AcceleratorDesigner.InjectionPlan.SIMULTANEOUS) {
+                        includeSensor = true;
+                    }
+                    ClientPreferences.INSTANCE.setAutoDesignRedstone(includeRedstone);
+                    refreshButtons();
+                }));
+
         // Bottom actions
         addRenderableWidget(new OritechButton(
-                left + 8, top + 212, 168, 18,
+                left + 8, top + 209, 168, 18,
                 tr("accel.auto.build"), OritechTheme.ButtonStyle.ORANGE, tr("accel.auto.build_tip"),
                 b -> submit()));
         addRenderableWidget(new OritechButton(
-                left + 182, top + 212, 166, 18,
+                left + 182, top + 209, 166, 18,
                 Component.translatable("gui.cancel"), OritechTheme.ButtonStyle.DARK, null,
                 b -> onClose()));
 
@@ -167,7 +229,6 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         if (choice instanceof AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice rc) {
             goalMode = AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
             recipeIndex = rc.recipeIndex();
-            WB.selectedRecipeIndex = recipeIndex;
             speedDraft = Integer.toString(rc.recipe().energyJoules());
             if (speedBox != null) speedBox.setValue(speedDraft);
             if (injectionPlan == AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR) {
@@ -224,6 +285,9 @@ public final class AcceleratorAutoDesignScreen extends Screen {
     private void cyclePlan() {
         var vals = AcceleratorDesigner.InjectionPlan.values();
         injectionPlan = vals[(injectionPlan.ordinal() + 1) % vals.length];
+        if (includeRedstone && injectionPlan != AcceleratorDesigner.InjectionPlan.SIMULTANEOUS) {
+            includeSensor = true;
+        }
         refreshButtons();
     }
 
@@ -244,6 +308,10 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         if (tachyonBtn != null) {
             tachyonBtn.setMessage(tachyonLabel());
             tachyonBtn.setStyle(includeTachyon ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK);
+        }
+        if (redstoneBtn != null) {
+            redstoneBtn.setMessage(redstoneLabel());
+            redstoneBtn.setStyle(includeRedstone ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK);
         }
     }
 
@@ -273,6 +341,10 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         return tr(includeTachyon ? "accel.auto.tachyon_on" : "accel.auto.tachyon_off");
     }
 
+    private Component redstoneLabel() {
+        return tr(includeRedstone ? "accel.auto.redstone_on" : "accel.auto.redstone_off");
+    }
+
     private static int parseInt(String raw, int fallback) {
         if (raw == null || raw.isBlank()) return fallback;
         try {
@@ -288,11 +360,18 @@ public final class AcceleratorAutoDesignScreen extends Screen {
 
     public void configureForAutomation(int targetSpeed, int maxSec, int maxLaps,
                                        AcceleratorDesigner.Priority prio, boolean sensor, boolean tachyon) {
+        configureForAutomation(targetSpeed, maxSec, maxLaps, prio, sensor, tachyon, includeRedstone);
+    }
+
+    public void configureForAutomation(int targetSpeed, int maxSec, int maxLaps,
+                                       AcceleratorDesigner.Priority prio, boolean sensor, boolean tachyon,
+                                       boolean redstone) {
         this.speedDraft = Integer.toString(targetSpeed);
         this.timeSecDraft = maxSec > 0 ? Integer.toString(maxSec) : "";
         this.maxLapsDraft = maxLaps > 0 ? Integer.toString(maxLaps) : "";
         this.priority = prio;
-        this.includeSensor = sensor;
+        this.includeRedstone = redstone;
+        this.includeSensor = redstone && injectionPlan != AcceleratorDesigner.InjectionPlan.SIMULTANEOUS ? true : sensor;
         this.includeTachyon = tachyon;
         if (speedBox != null) speedBox.setValue(speedDraft);
         if (timeSecBox != null) timeSecBox.setValue(timeSecDraft);
@@ -321,7 +400,8 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         int maxTicks = maxSec > 0 ? Math.min(20_000, maxSec * 20) : 0;
         var req = new AcceleratorDesigner.Request(
                 goalMode, speed, injectionPlan, maxTicks, maxLaps, maxMotors, maxFootprint,
-                priority, includeSensor, includeTachyon);
+                priority, includeSensor, includeTachyon, includeRedstone);
+        ClientPreferences.INSTANCE.setAutoDesignRedstone(includeRedstone);
         WB.selectedRecipeIndex = recipeIndex;
         WB.startAutoDesign(req);
         onClose();
@@ -345,34 +425,54 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         text.line(g, font, title, left + 8, top + 6, PANEL_W - 16, OritechTheme.TEXT_LIGHT, false);
 
         // Row labels
-        text.line(g, font, tr("accel.auto.goal_label"), left + 8, top + 24, 134, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.recipe_label"), left + 146, top + 24, 202, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.goal_label"), left + 8, top + 22, 134, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.recipe_label"), left + 146, top + 22, 202, OritechTheme.TEXT_DARK, false);
 
-        text.line(g, font, tr("accel.auto.speed_label"), left + 8, top + 58, 102, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.plan_label"), left + 114, top + 58, 234, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.speed_label"), left + 8, top + 51, 102, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.plan_label"), left + 114, top + 51, 234, OritechTheme.TEXT_DARK, false);
 
-        text.line(g, font, tr("accel.auto.max_time"), left + 8, top + 91, 80, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.max_laps"), left + 94, top + 91, 80, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.max_motors"), left + 180, top + 91, 80, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.max_footprint"), left + 266, top + 91, 84, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.max_time"), left + 8, top + 80, 80, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.max_laps"), left + 94, top + 80, 80, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.max_motors"), left + 180, top + 80, 80, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.max_footprint"), left + 266, top + 80, 84, OritechTheme.TEXT_DARK, false);
 
-        text.line(g, font, tr("accel.auto.priority_label"), left + 8, top + 125, 126, OritechTheme.TEXT_DARK, false);
-        text.line(g, font, tr("accel.auto.modules_label"), left + 140, top + 125, 208, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.priority_label"), left + 8, top + 108, 126, OritechTheme.TEXT_DARK, false);
+        text.line(g, font, tr("accel.auto.modules_label"), left + 140, top + 108, 208, OritechTheme.TEXT_DARK, false);
 
-        // Live Physics Preview Box
-        OritechTheme.inset(g, left + 8, top + 158, PANEL_W - 16, 48);
+        // Live Physics & Feasibility Preview Box
+        OritechTheme.inset(g, left + 8, top + 156, PANEL_W - 16, 48);
         int curSpeed = Math.max(1, parseInt(speedBox, WB.effectiveTargetSpeed()));
+        int curMaxSec = parseInt(timeSecBox, 0);
+        int curMaxLaps = parseInt(maxLapsBox, 0);
+        int curMaxMotors = parseInt(maxMotorsBox, 0);
+        int curMaxSize = Math.clamp(parseInt(maxFootprintBox, 64), 7, 128);
         var cfg = ClientRuntimeConfig.acceleratorConfig();
-        float reqBend = cfg.requiredBendDistanceFor(curSpeed);
-        int comp = AcceleratorConfig.sensorComparatorOutput(curSpeed);
-        text.line(g, font, tr("accel.auto.physics_preview",
-                String.format(Locale.ROOT, "%.1f", reqBend), comp,
-                cfg.bendTripleMin() ? "3·min+max" : "a+b"),
-                left + 13, top + 163, PANEL_W - 26, OritechTheme.CYAN_BRIGHT, false);
-        text.paragraph(g, font, tr("accel.auto.constraints_hint"),
-                left + 13, top + 175, PANEL_W - 26, 2, OritechTheme.TEXT_MUTED);
+        var liveReq = new AcceleratorDesigner.Request(
+                goalMode, curSpeed, injectionPlan,
+                curMaxSec > 0 ? Math.min(20_000, curMaxSec * 20) : 0,
+                curMaxLaps, curMaxMotors, curMaxSize,
+                priority, includeSensor, includeTachyon, includeRedstone);
+        var est = AcceleratorDesigner.estimateFeasibility(liveReq, cfg);
+        int triggerComp = AcceleratorConfig.guaranteedTriggerComparator(curSpeed);
+        text.line(g, font, tr("accel.auto.physics_preview_v2",
+                est.minRingWidth(), est.minRingLength(),
+                String.format(Locale.ROOT, "%.0f", Math.ceil(est.practicalMinSeconds())),
+                triggerComp),
+                left + 13, top + 161, PANEL_W - 26, OritechTheme.CYAN_BRIGHT, false);
+
         if (!errorText.getString().isEmpty()) {
-            text.line(g, font, errorText, left + 13, top + 195, PANEL_W - 26, OritechTheme.STATUS_ALERT, false);
+            text.paragraph(g, font, errorText, left + 13, top + 173, PANEL_W - 26, 3, OritechTheme.STATUS_ALERT);
+        } else if (est.footprintImpossible()) {
+            text.paragraph(g, font, tr("accel.auto.warn_footprint",
+                    curMaxSize, est.minRingWidth(), est.minRingLength()),
+                    left + 13, top + 173, PANEL_W - 26, 3, OritechTheme.STATUS_ALERT);
+        } else if (est.timeImpossible()) {
+            text.paragraph(g, font, tr("accel.auto.warn_time_impossible",
+                    curMaxSec, String.format(Locale.ROOT, "%.0f", Math.ceil(est.practicalMinSeconds()))),
+                    left + 13, top + 173, PANEL_W - 26, 3, OritechTheme.STATUS_WARN);
+        } else {
+            text.paragraph(g, font, tr(includeRedstone ? "accel.auto.redstone_preview_hint" : "accel.auto.constraints_hint"),
+                    left + 13, top + 173, PANEL_W - 26, 3, OritechTheme.TEXT_MUTED);
         }
 
         // Render buttons & EditBoxes first
@@ -383,7 +483,7 @@ public final class AcceleratorAutoDesignScreen extends Screen {
     }
 
     private void drawTargetPickerOverlay(GuiGraphicsExtractor g) {
-        int bx = left + 146, by = top + 34, bw = 202;
+        int bx = left + 146, by = top + 31, bw = 202;
         var recipe = currentRecipe();
         if (goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE && recipe != null) {
             Identifier outId = Identifier.tryParse(recipe.outputId());
@@ -407,7 +507,7 @@ public final class AcceleratorAutoDesignScreen extends Screen {
             var icon = AcceleratorTargetPickerScreen.resolveIcon(iconId);
             if (!icon.isEmpty()) g.fakeItem(icon, bx + 3, by + 1);
             int spd = Math.max(1, parseInt(speedDraft, WB.effectiveTargetSpeed()));
-            text.line(g, font, Component.literal(goalLabel().getString() + " (" + spd + " m/s)"),
+            text.line(g, font, Component.literal(goalLabel().getString() + " (" + spd + " " + tr("accel.unit.ms").getString() + ")"),
                     bx + 22, by + 5, bw - 36, OritechTheme.CYAN_BRIGHT, false);
         }
         text.line(g, font, Component.literal("▾"), bx + bw - 11, by + 5, 9, OritechTheme.ORANGE_BRIGHT, false);

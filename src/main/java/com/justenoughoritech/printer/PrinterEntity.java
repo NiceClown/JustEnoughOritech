@@ -236,10 +236,15 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         }
         anchored = false;
         rotation = data.anchor().map(BlueprintData.Anchor::rotation).orElse(Rotation.NONE);
-        attachFace = Direction.UP;
-        BlockPos candidate = checked.faceOrigin(worldPosition, Direction.UP, rotation);
+        boolean groundPrefer = checked.isAccelerator() && checked.outerHeight() > 1;
+        Direction primaryFace = groundPrefer ? Direction.NORTH : Direction.UP;
+        attachFace = primaryFace;
+        BlockPos candidate = checked.faceOrigin(worldPosition, primaryFace, rotation);
         if (!fits(server, candidate, checked, rotation) || !withinBuildDistance(candidate, checked)) {
-            for (Direction fallback : FALLBACK_FACES) {
+            Direction[] fallbacks = groundPrefer
+                    ? new Direction[]{ Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP, Direction.DOWN }
+                    : FALLBACK_FACES;
+            for (Direction fallback : fallbacks) {
                 BlockPos alt = checked.faceOrigin(worldPosition, fallback, rotation);
                 if (fits(server, alt, checked, rotation) && withinBuildDistance(alt, checked)) {
                     attachFace = fallback;

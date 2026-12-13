@@ -148,4 +148,84 @@ class AcceleratorPrinterAndScannerTest {
         assertEquals(designed.layout().totalBlocks(), scanned.layout().totalBlocks());
         assertEquals(1, scanned.layout().count(AcceleratorParts.Kind.SWITCH_RING));
     }
+
+    @Test
+    void plugAndPlayPrinterLayoutRoundTripsRotatesSafelyAndRejectsUnsafeExtraBlocks() {
+        var designed = AcceleratorDesigner.design(
+                AcceleratorDesigner.Request.plugAndPlayCollider(10_000), AcceleratorConfig.DEFAULT);
+        var layout = designed.layout();
+        assertTrue(layout.hasRedstone());
+        assertEquals(3, layout.height());
+
+        PrinterLayout pl = PrinterLayout.from(layout);
+        assertEquals(3, pl.height());
+        assertFalse(pl.extras().isEmpty());
+        assertEquals(layout.totalBlocks(), ReactorBlueprintItem.Stats.totalBlocks(pl));
+
+        // JSON round-trip with extras
+        var encoded = PrinterLayout.CODEC.encodeStart(JsonOps.INSTANCE, pl).result().orElseThrow();
+        var decodedJson = PrinterLayout.CODEC.parse(JsonOps.INSTANCE, encoded).result().orElseThrow();
+        assertEquals(pl, decodedJson);
+
+        // Network buffer round-trip with extras
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.NEOFORGE);
+        try {
+            pl.encode(buf);
+            PrinterLayout decodedNet = PrinterLayout.decode(buf);
+            assertEquals(0, buf.readableBytes());
+            assertEquals(pl, decodedNet);
+            AcceleratorLayout resolved = decodedNet.resolveAccelerator();
+            assertNotNull(resolved);
+            assertEquals(layout.totalBlocks(), resolved.totalBlocks());
+            assertEquals(layout.extraPlacements(), resolved.extraPlacements());
+        } finally {
+            buf.release();
+        }
+
+        // Security check: non-whitelisted block ID (e.g. minecraft:bedrock) must be rejected!
+        var malicious = new PrinterLayout(PrinterLayout.ACCELERATOR, pl.width(), pl.length(), pl.height(), 0,
+                pl.cells(), java.util.List.of(new com.justenoughoritech.sim.ReactorLayout.Placement(0, 1, 0, "minecraft:bedrock")));
+        assertNull(malicious.resolveAcceleratorDraft(), "Non-whitelisted auxiliary block must be rejected");
+
+        // Verify support-safe build order and facing transformation across all 4 rotations + mirrors
+        for (var rot : net.minecraft.world.level.block.Rotation.values()) {
+            for (var mir : net.minecraft.world.level.block.Mirror.values()) {
+                var placed = layout.placements(rot, mir);
+                var placedSet = new java.util.HashSet<BlockPos>();
+                for (var p : placed) {
+                    BlockPos bp = new BlockPos(p.x(), p.y(), p.z());
+                    if ("minecraft:stone_button".equals(p.blockId())) {
+                        assertTrue(placedSet.contains(bp.below()),
+                                "Stone button must be placed AFTER supporting Dropper below for " + rot + "/" + mir);
+                    }
+                    if (p.y() == 1 && ("minecraft:redstone_wire".equals(p.blockId()) || "minecraft:repeater".equals(p.blockId()))) {
+                        assertTrue(placedSet.contains(bp.below()),
+                                "Elevated redstone at y=1 must be placed AFTER smooth_stone below for " + rot + "/" + mir);
+                    }
+                    placedSet.add(bp);
+                }
+            }
+        }
+
+        // Verify PlacementStates redstone matching ignores dynamic wire/power/triggered flags
+        assertTrue(PlacementStates.matchesProperties("minecraft:redstone_wire",
+                Map.of("north", "side", "south", "none", "power", "14"), Map.of()));
+        assertTrue(PlacementStates.matchesProperties("minecraft:dropper",
+                Map.of("facing", "down", "triggered", "true"), Map.of("facing", "down")));
+        assertFalse(PlacementStates.matchesProperties("minecraft:dropper",
+                Map.of("facing", "up", "triggered", "false"), Map.of("facing", "down")));
+        assertTrue(PlacementStates.matchesProperties("minecraft:comparator",
+                Map.of("facing", "east", "mode", "compare", "powered", "true"),
+                Map.of("facing", "east", "mode", "compare")));
+        assertTrue(PlacementStates.matchesProperties("minecraft:repeater",
+                Map.of("facing", "west", "delay", "1", "powered", "true", "locked", "false"),
+                Map.of("facing", "west", "delay", "1")));
+        assertFalse(PlacementStates.matchesProperties("minecraft:repeater",
+                Map.of("facing", "west", "delay", "4", "powered", "false"),
+                Map.of("facing", "west", "delay", "1")));
+        assertTrue(PlacementStates.isOrientableBlock("minecraft:dropper"));
+        assertTrue(PlacementStates.isOrientableBlock("minecraft:comparator"));
+        assertTrue(PlacementStates.isOrientableBlock("minecraft:repeater"));
+        assertTrue(PlacementStates.isOrientableBlock("minecraft:stone_button"));
+    }
 }

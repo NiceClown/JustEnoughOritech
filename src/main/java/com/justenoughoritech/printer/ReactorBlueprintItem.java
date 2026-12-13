@@ -188,7 +188,7 @@ public final class ReactorBlueprintItem extends Item {
                 if (cell != null && !cell.isEmpty()) nonEmpty++;
             }
             if (layout.isAccelerator()) {
-                return nonEmpty;
+                return nonEmpty + layout.extras().size();
             }
             long outer = (long) (layout.width() + 2) * (layout.length() + 2) * (layout.height() + 2);
             long inner = (long) layout.width() * layout.length() * layout.height();

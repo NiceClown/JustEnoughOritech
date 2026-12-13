@@ -10,14 +10,16 @@ import net.minecraft.world.level.block.Rotation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Editable 2D Particle Accelerator track layout (single horizontal plane {@code y = 0}).
- * Every placement's exact {@code facing}, {@code bent}, and {@code redstone_state} is solved automatically
- * from the transformed 2D topology by {@link AcceleratorOrientationSolver}.
+ * Editable Particle Accelerator track layout ({@code y = 0}) with optional 3D vanilla redstone
+ * automation placements ({@code y >= 0}).
+ * Every track placement's exact {@code facing}, {@code bent}, and {@code redstone_state} is solved
+ * automatically from the transformed 2D topology by {@link AcceleratorOrientationSolver}.
  */
 public final class AcceleratorLayout implements BuildableLayout {
     public static final int MAX_DIM = 128;
@@ -25,6 +27,7 @@ public final class AcceleratorLayout implements BuildableLayout {
     private int width = 11;
     private int length = 11;
     private AcceleratorParts.Kind[] cells = new AcceleratorParts.Kind[121];
+    private List<ReactorLayout.Placement> extraPlacements = List.of();
 
     public AcceleratorLayout() {
         Arrays.fill(cells, AcceleratorParts.Kind.EMPTY);
@@ -39,8 +42,39 @@ public final class AcceleratorLayout implements BuildableLayout {
 
     @Override public String kind() { return PrinterLayout.ACCELERATOR; }
     @Override public int width() { return width; }
-    @Override public int height() { return 1; }
+    @Override public int height() { return computedHeight(); }
     @Override public int length() { return length; }
+
+    public List<ReactorLayout.Placement> extraPlacements() {
+        return extraPlacements;
+    }
+
+    public boolean hasRedstone() {
+        return !extraPlacements.isEmpty();
+    }
+
+    public void setExtraPlacements(List<ReactorLayout.Placement> extras) {
+        if (extras == null || extras.isEmpty()) {
+            this.extraPlacements = List.of();
+            return;
+        }
+        var filtered = new ArrayList<ReactorLayout.Placement>(extras.size());
+        for (var p : extras) {
+            if (p != null && p.x() >= 0 && p.x() < width && p.z() >= 0 && p.z() < length && p.y() >= 0 && p.y() < 8) {
+                filtered.add(p);
+            }
+        }
+        this.extraPlacements = List.copyOf(filtered);
+    }
+
+    private int computedHeight() {
+        if (extraPlacements.isEmpty()) return 1;
+        int maxY = 0;
+        for (var p : extraPlacements) {
+            if (p.y() > maxY) maxY = p.y();
+        }
+        return maxY + 1;
+    }
 
     public AcceleratorParts.Kind get(int x, int z) {
         if (x < 0 || x >= width || z < 0 || z >= length) return AcceleratorParts.Kind.EMPTY;
@@ -49,11 +83,29 @@ public final class AcceleratorLayout implements BuildableLayout {
 
     public void set(int x, int z, AcceleratorParts.Kind kind) {
         if (x < 0 || x >= width || z < 0 || z >= length) return;
-        cells[z * width + x] = kind == null ? AcceleratorParts.Kind.EMPTY : kind;
+        AcceleratorParts.Kind k = kind == null ? AcceleratorParts.Kind.EMPTY : kind;
+        cells[z * width + x] = k;
+        if (k != AcceleratorParts.Kind.EMPTY && !extraPlacements.isEmpty()) {
+            boolean conflict = false;
+            for (var p : extraPlacements) {
+                if (p.y() == 0 && p.x() == x && p.z() == z) {
+                    conflict = true;
+                    break;
+                }
+            }
+            if (conflict) {
+                var kept = new ArrayList<ReactorLayout.Placement>(extraPlacements.size());
+                for (var p : extraPlacements) {
+                    if (!(p.y() == 0 && p.x() == x && p.z() == z)) kept.add(p);
+                }
+                extraPlacements = List.copyOf(kept);
+            }
+        }
     }
 
     public void clear() {
         Arrays.fill(cells, AcceleratorParts.Kind.EMPTY);
+        extraPlacements = List.of();
     }
 
     public void resize(int newWidth, int newLength) {
@@ -69,11 +121,21 @@ public final class AcceleratorLayout implements BuildableLayout {
         width = newWidth;
         length = newLength;
         cells = next;
+        if (!extraPlacements.isEmpty()) {
+            var kept = new ArrayList<ReactorLayout.Placement>(extraPlacements.size());
+            for (var p : extraPlacements) {
+                if (p.x() >= 0 && p.x() < newWidth && p.z() >= 0 && p.z() < newLength) {
+                    kept.add(p);
+                }
+            }
+            extraPlacements = List.copyOf(kept);
+        }
     }
 
     public AcceleratorLayout copy() {
         var copy = new AcceleratorLayout(width, length);
         System.arraycopy(cells, 0, copy.cells, 0, cells.length);
+        copy.extraPlacements = extraPlacements;
         return copy;
     }
 
@@ -81,6 +143,7 @@ public final class AcceleratorLayout implements BuildableLayout {
         width = other.width;
         length = other.length;
         cells = other.cells.clone();
+        extraPlacements = other.extraPlacements;
     }
 
     public int count(AcceleratorParts.Kind kind) {
@@ -89,10 +152,14 @@ public final class AcceleratorLayout implements BuildableLayout {
         return n;
     }
 
-    public int totalBlocks() {
+    public int trackBlocks() {
         int n = 0;
         for (var c : cells) if (c != AcceleratorParts.Kind.EMPTY) n++;
         return n;
+    }
+
+    public int totalBlocks() {
+        return trackBlocks() + extraPlacements.size();
     }
 
     @Override
@@ -108,7 +175,7 @@ public final class AcceleratorLayout implements BuildableLayout {
     }
 
     @Override public int outerWidth(Rotation rotation) { return buildWidth(rotation); }
-    @Override public int outerHeight() { return 1; }
+    @Override public int outerHeight() { return computedHeight(); }
     @Override public int outerLength(Rotation rotation) { return buildLength(rotation); }
 
     @Override
@@ -180,7 +247,48 @@ public final class AcceleratorLayout implements BuildableLayout {
                 result.add(new ReactorLayout.Placement(x, 0, z, k.blockId(), props));
             }
         }
+        if (!extraPlacements.isEmpty()) {
+            for (var p : extraPlacements) {
+                int mx = mir == Mirror.FRONT_BACK ? width - 1 - p.x() : p.x();
+                int mz = mir == Mirror.LEFT_RIGHT ? length - 1 - p.z() : p.z();
+                int tx, tz;
+                switch (rot) {
+                    case CLOCKWISE_90 -> { tx = length - 1 - mz; tz = mx; }
+                    case CLOCKWISE_180 -> { tx = width - 1 - mx; tz = length - 1 - mz; }
+                    case COUNTERCLOCKWISE_90 -> { tx = mz; tz = width - 1 - mx; }
+                    default -> { tx = mx; tz = mz; }
+                }
+                Map<String, String> props = transformExtraProps(p.properties(), rot, mir);
+                result.add(new ReactorLayout.Placement(tx, p.y(), tz, p.blockId(), props));
+            }
+            // Support-safe build order: ascending Y, solid structural blocks before floor/wall-attached redstone.
+            // Reverse order during 3D Printer DECONSTRUCT removes buttons/wires/diodes before their supports.
+            result.sort(Comparator.comparingInt(ReactorLayout.Placement::y)
+                    .thenComparingInt(p -> isAttachedRedstone(p.blockId()) ? 1 : 0)
+                    .thenComparingInt(ReactorLayout.Placement::z)
+                    .thenComparingInt(ReactorLayout.Placement::x));
+        }
         return List.copyOf(result);
+    }
+
+    private static boolean isAttachedRedstone(String blockId) {
+        return "minecraft:redstone_wire".equals(blockId)
+                || "minecraft:comparator".equals(blockId)
+                || "minecraft:repeater".equals(blockId)
+                || "minecraft:stone_button".equals(blockId);
+    }
+
+    private static Map<String, String> transformExtraProps(Map<String, String> props, Rotation rot, Mirror mir) {
+        if (props == null || props.isEmpty()) return Map.of();
+        String facingStr = props.get("facing");
+        if (facingStr == null) return props;
+        Direction dir = Direction.byName(facingStr);
+        if (dir == null || dir.getAxis().isVertical()) return props;
+        Direction transformed = rot.rotate(mir.mirror(dir));
+        if (transformed == dir) return props;
+        var copy = new LinkedHashMap<>(props);
+        copy.put("facing", transformed.getName());
+        return Map.copyOf(copy);
     }
 
     @Override
@@ -190,7 +298,10 @@ public final class AcceleratorLayout implements BuildableLayout {
 
     @Override
     public List<ReactorLayout.Placement> layerPlacements(int layer, Rotation rotation, Mirror mirror) {
-        return layer == 0 ? placements(rotation, mirror) : List.of();
+        if (extraPlacements.isEmpty()) {
+            return layer == 0 ? placements(rotation, mirror) : List.of();
+        }
+        return placements(rotation, mirror).stream().filter(p -> p.y() == layer).toList();
     }
 
     public List<String> validationErrors() {
@@ -213,6 +324,9 @@ public final class AcceleratorLayout implements BuildableLayout {
         for (var k : cells) {
             if (k == AcceleratorParts.Kind.EMPTY) continue;
             counts.merge(k.blockId(), 1, Integer::sum);
+        }
+        for (var p : extraPlacements) {
+            counts.merge(p.blockId(), 1, Integer::sum);
         }
         return Map.copyOf(counts);
     }

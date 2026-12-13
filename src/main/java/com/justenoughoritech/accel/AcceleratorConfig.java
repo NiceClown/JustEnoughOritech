@@ -72,6 +72,62 @@ public record AcceleratorConfig(
         return 15;
     }
 
+    /** Exact lower speed bound (inclusive, m/s) guaranteed when Oritech's sensor outputs {@code level}. */
+    public static int minSpeedForComparator(int level) {
+        return switch (Math.clamp(level, 0, 15)) {
+            case 0 -> 0;
+            case 1 -> 1;
+            case 2 -> 11;
+            case 3 -> 51;
+            case 4 -> 76;
+            case 5 -> 101;
+            case 6 -> 151;
+            case 7 -> 251;
+            case 8 -> 501;
+            case 9 -> 751;
+            case 10 -> 1_001;
+            case 11 -> 2_501;
+            case 12 -> 5_001;
+            case 13 -> 7_501;
+            case 14 -> 10_001;
+            default -> 15_001;
+        };
+    }
+
+    /** Exact upper speed bound (inclusive, m/s) for sensor comparator {@code level} ({@code Integer.MAX_VALUE} for 15). */
+    public static int maxSpeedForComparator(int level) {
+        return switch (Math.clamp(level, 0, 15)) {
+            case 0 -> 0;
+            case 1 -> 10;
+            case 2 -> 50;
+            case 3 -> 75;
+            case 4 -> 100;
+            case 5 -> 150;
+            case 6 -> 250;
+            case 7 -> 500;
+            case 8 -> 750;
+            case 9 -> 1_000;
+            case 10 -> 2_500;
+            case 11 -> 5_000;
+            case 12 -> 7_500;
+            case 13 -> 10_000;
+            case 14 -> 15_000;
+            default -> Integer.MAX_VALUE;
+        };
+    }
+
+    /**
+     * Minimum comparator level (1..15) that <em>guarantees</em> particle speed {@code >= targetSpeed}.
+     * Note: Oritech outputs level 14 for {@code 10001..15000 m/s}, so guaranteeing {@code >= 15000} requires level 15!
+     */
+    public static int guaranteedTriggerComparator(int targetSpeed) {
+        if (targetSpeed <= 1) return 1;
+        for (int level = 1; level <= 15; level++) {
+            if (minSpeedForComparator(level) >= targetSpeed) return level;
+        }
+        return 15;
+    }
+
     /** Exact replica of Oritech {@code ParticleAcceleratorBlockEntity.createCollisionParticles} ray count. */
     public static int tachyonRayCount(long collisionEnergy) {
         if (collisionEnergy <= 0L) return 0;

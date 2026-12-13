@@ -26,7 +26,11 @@ public final class PlacementStates {
             AcceleratorParts.CONTROLLER_BLOCK,
             AcceleratorParts.COLLECTOR_BLOCK,
             ReactorLayout.CONTROLLER,
-            ReactorLayout.ENERGY_PORT
+            ReactorLayout.ENERGY_PORT,
+            "minecraft:dropper",
+            "minecraft:comparator",
+            "minecraft:repeater",
+            "minecraft:stone_button"
     );
 
     private static volatile boolean cacheResetLookupDone;
@@ -124,6 +128,33 @@ public final class PlacementStates {
             String expFacing = expected.get("facing");
             String actFacing = actual.get("facing");
             return expFacing == null || sameAxis(expFacing, actFacing);
+        }
+
+        if ("minecraft:redstone_wire".equals(blockId)) {
+            return true;
+        }
+        if ("minecraft:dropper".equals(blockId)) {
+            String expFacing = expected.get("facing");
+            return expFacing == null || expFacing.equals(actual.get("facing"));
+        }
+        if ("minecraft:comparator".equals(blockId)) {
+            String expFacing = expected.get("facing");
+            String expMode = expected.get("mode");
+            return (expFacing == null || expFacing.equals(actual.get("facing")))
+                    && (expMode == null || expMode.equals(actual.get("mode")));
+        }
+        if ("minecraft:repeater".equals(blockId)) {
+            String expFacing = expected.get("facing");
+            String expDelay = expected.get("delay");
+            return (expFacing == null || expFacing.equals(actual.get("facing")))
+                    && (expDelay == null || expDelay.equals(actual.get("delay")));
+        }
+        if ("minecraft:stone_button".equals(blockId)) {
+            String expFace = expected.get("face");
+            String expFacing = expected.get("facing");
+            if (expFace != null && !expFace.equals(actual.get("face"))) return false;
+            return expFacing == null || "floor".equals(expFace) || "ceiling".equals(expFace)
+                    || expFacing.equals(actual.get("facing"));
         }
 
         for (var entry : expected.entrySet()) {

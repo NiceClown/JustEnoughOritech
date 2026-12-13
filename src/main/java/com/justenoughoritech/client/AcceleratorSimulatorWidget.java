@@ -1,9 +1,11 @@
 package com.justenoughoritech.client;
 
+import com.justenoughoritech.accel.AcceleratorConfig;
 import com.justenoughoritech.accel.AcceleratorDesigner;
 import com.justenoughoritech.accel.AcceleratorLayout;
 import com.justenoughoritech.accel.AcceleratorOrientationSolver;
 import com.justenoughoritech.accel.AcceleratorParts;
+import com.justenoughoritech.accel.AcceleratorRedstoneGuide;
 import com.justenoughoritech.accel.AcceleratorSimulation;
 import com.justenoughoritech.compat.jei.JEIPlugin;
 import com.justenoughoritech.printer.AcceleratorWorldScanner;
@@ -57,9 +59,10 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
     private static final int CANVAS_X = 7, CANVAS_Y = 46, CANVAS_W = 112, CANVAS_H = 112;
     private static final int PALETTE_X = 6, PALETTE_Y = 171, PALETTE_BTN = 18;
 
-    // Column 2 — Center subpanel: large crisp 3D Accelerator scene + Auto-Design trigger
+    // Column 2 — Center subpanel: large crisp 3D Accelerator scene + POI focus bar + Auto-Design trigger
     private static final int CENTER_X = 125, CENTER_W = 158;
-    private static final int PREVIEW_X = 129, PREVIEW_Y = 46, PREVIEW_W = 150, PREVIEW_H = 156;
+    private static final int PREVIEW_X = 129, PREVIEW_Y = 46, PREVIEW_W = 150, PREVIEW_H = 141;
+    private static final int POI_Y = 190, POI_H = 13;
 
     // Column 3 — Right subpanel: scrollable Target Picker button + controls + summary / materials
     private static final int RIGHT_X = 286, RIGHT_W = 130;
@@ -71,6 +74,7 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
 
     private static Viewport viewport;
     private static Viewport previewDrag;
+    private static int previewDragButton = -1;
     private static Viewport panDrag;
     private static Viewport paintDrag;
     private static int paintDragButton = -1;
@@ -82,6 +86,10 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
     private List<ReactorLayout.Placement> cachedPlacements = List.of();
     private Map<Long, Map<String, String>> cachedSolved = Map.of();
     private List<float[]> cachedBeamSegments = List.of();
+    private AcceleratorRedstoneGuide.Guide cachedGuide;
+    private AcceleratorSimulation.Result cachedGuideSim;
+    private int cachedGuideTarget = -1;
+    private AcceleratorSimulation.InjectionMode cachedGuideMode;
     private Component cardStatus;
     private boolean cardStatusError;
 
@@ -135,12 +143,25 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
     }
 
     private void refreshCaches() {
-        if (previewRevision == WB.revision()) return;
-        previewRevision = WB.revision();
-        int maxDist = ClientRuntimeConfig.acceleratorConfig().maxGateDist();
-        cachedPlacements = WB.layout.placements(Rotation.NONE, Mirror.NONE, maxDist);
-        cachedSolved = WB.layout.solvedPropertiesMap(maxDist);
-        cachedBeamSegments = buildBeamSegments(WB.layout, cachedSolved, maxDist);
+        boolean layoutChanged = previewRevision != WB.revision();
+        if (layoutChanged) {
+            previewRevision = WB.revision();
+            int maxDist = ClientRuntimeConfig.acceleratorConfig().maxGateDist();
+            cachedPlacements = WB.layout.placements(Rotation.NONE, Mirror.NONE, maxDist);
+            cachedSolved = WB.layout.solvedPropertiesMap(maxDist);
+            cachedBeamSegments = buildBeamSegments(WB.layout, cachedSolved, maxDist);
+        }
+        int curTarget = WB.effectiveTargetSpeed();
+        if (layoutChanged || cachedGuide == null || cachedGuideSim != WB.simulation
+                || cachedGuideTarget != curTarget || cachedGuideMode != WB.injectionMode) {
+            cachedGuideSim = WB.simulation;
+            cachedGuideTarget = curTarget;
+            cachedGuideMode = WB.injectionMode;
+            cachedGuide = AcceleratorRedstoneGuide.analyze(
+                    WB.layout, WB.simulation, WB.injectionMode, curTarget,
+                    WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE,
+                    ClientRuntimeConfig.acceleratorConfig());
+        }
     }
 
     private static List<float[]> buildBeamSegments(AcceleratorLayout layout,
@@ -207,7 +228,10 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
 
     static void clearViewport(ScreenEvent.Render.Pre event) {
         viewport = null;
-        if (previewDrag != null && previewDrag.screen() != event.getScreen()) previewDrag = null;
+        if (previewDrag != null && previewDrag.screen() != event.getScreen()) {
+            previewDrag = null;
+            previewDragButton = -1;
+        }
         if (panDrag != null && panDrag.screen() != event.getScreen()) panDrag = null;
         if (paintDrag != null && paintDrag.screen() != event.getScreen()) {
             paintDrag = null;
@@ -220,7 +244,17 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
         if (view == null || !view.contains(event.getScreen(), event.getMouseX(), event.getMouseY())) return;
         double x = view.x(event.getMouseX()), y = view.y(event.getMouseY());
         int btn = event.getButton();
+        var mc = Minecraft.getInstance();
         if (inCanvas(x, y)) {
+            // Ctrl+LMB or Alt+LMB on 2D minimap jumps 3D camera straight to that block!
+            if (btn == 0 && (mc.hasControlDown() || mc.hasAltDown())) {
+                int[] cell = view.widget().canvasCell(x, y);
+                if (cell != null) {
+                    WB.focusPreviewOn(cell[0], cell[1], Math.max(2.6f, WB.previewZoom));
+                }
+                event.setCanceled(true);
+                return;
+            }
             if (btn == 2) {
                 int[] cell = view.widget().canvasCell(x, y);
                 if (cell != null) {
@@ -245,8 +279,9 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 return;
             }
         }
-        if (btn == 0 && inPreview(x, y)) {
+        if ((btn == 0 || btn == 2) && inPreview(x, y)) {
             previewDrag = view;
+            previewDragButton = btn;
             event.setCanceled(true);
             return;
         }
@@ -264,9 +299,10 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
             if (panDrag.screen() == event.getScreen()) handled = true;
             panDrag = null;
         }
-        if (previewDrag != null && event.getButton() == 0) {
+        if (previewDrag != null && event.getButton() == previewDragButton) {
             if (previewDrag.screen() == event.getScreen()) handled = true;
             previewDrag = null;
+            previewDragButton = -1;
         }
         if (handled) event.setCanceled(true);
     }
@@ -286,8 +322,25 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
             event.setCanceled(true);
             return;
         }
-        if (previewDrag != null && previewDrag.screen() == event.getScreen() && event.getMouseButton() == 0) {
-            AssemblyPreview.orbit(WB.previewOrientation, event.getDragX(), event.getDragY());
+        if (previewDrag != null && previewDrag.screen() == event.getScreen() && event.getMouseButton() == previewDragButton) {
+            boolean rotate = previewDragButton == 2 || Minecraft.getInstance().hasShiftDown();
+            if (rotate) {
+                AssemblyPreview.orbit(WB.previewOrientation, event.getDragX(), event.getDragY());
+            } else {
+                var w = previewDrag.widget();
+                int vpW = Math.max(8, Math.round((PREVIEW_W - 2) * previewDrag.scaleX()));
+                int vpH = Math.max(8, Math.round((PREVIEW_H - 2) * previewDrag.scaleY()));
+                float pxPerBlk = AssemblyPreview.computeAcceleratorScale(
+                        w.cachedPlacements, WB.previewOrientation, WB.previewZoom, vpW, vpH);
+                int[] b = AssemblyPreview.computeOccupiedBounds(w.cachedPlacements, WB.layout.width(), WB.layout.length());
+                float halfW = Math.max(1f, (b[1] - b[0]) * 0.5f);
+                float halfL = Math.max(1f, (b[3] - b[2]) * 0.5f);
+                float[] pan = { WB.previewPanX, WB.previewPanZ };
+                AssemblyPreview.panAcceleratorPlane(WB.previewOrientation,
+                        event.getDragX(), event.getDragY(), pxPerBlk, pan, halfW, halfL);
+                WB.previewPanX = pan[0];
+                WB.previewPanZ = pan[1];
+            }
             event.setCanceled(true);
         }
     }
@@ -409,6 +462,7 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
         float oz = CANVAS_Y + (CANVAS_H - totalH) / 2f - WB.panZ * cellPx;
 
         int w = WB.layout.width(), l = WB.layout.length();
+        // Pass 1: checkerboard floor grid
         for (int z = 0; z < l; z++) {
             float py0 = oz + z * cellPx;
             float py1 = py0 + cellPx;
@@ -424,10 +478,37 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 int y1 = Math.min(CANVAS_Y + CANVAS_H - 1, Math.round(py1));
                 if (x1 <= x0 || y1 <= y0) continue;
 
-                AcceleratorParts.Kind k = WB.layout.get(x, z);
                 int bg = ((x + z) & 1) == 0 ? 0xFF282E36 : 0xFF232930;
                 g.fill(x0, y0, x1, y1, bg);
+            }
+        }
+
+        // Pass 2: connected beam path lines underneath block cells so gaps show vivid cyan guides
+        // while golden-yellow motors and cyan rings stay pure and high-contrast!
+        for (float[] seg : cachedBeamSegments) {
+            drawCanvasLine(g,
+                    ox + seg[0] * cellPx, oz + seg[1] * cellPx,
+                    ox + seg[2] * cellPx, oz + seg[3] * cellPx,
+                    0x994CEEFF);
+        }
+
+        // Pass 3: solid high-contrast part blocks + zoomed cell glyphs
+        for (int z = 0; z < l; z++) {
+            float py0 = oz + z * cellPx;
+            float py1 = py0 + cellPx;
+            if (py1 < CANVAS_Y + 1 || py0 > CANVAS_Y + CANVAS_H - 1) continue;
+            for (int x = 0; x < w; x++) {
+                AcceleratorParts.Kind k = WB.layout.get(x, z);
                 if (k == AcceleratorParts.Kind.EMPTY) continue;
+                float px0 = ox + x * cellPx;
+                float px1 = px0 + cellPx;
+                if (px1 < CANVAS_X + 1 || px0 > CANVAS_X + CANVAS_W - 1) continue;
+
+                int x0 = Math.max(CANVAS_X + 1, Math.round(px0));
+                int y0 = Math.max(CANVAS_Y + 1, Math.round(py0));
+                int x1 = Math.min(CANVAS_X + CANVAS_W - 1, Math.round(px1));
+                int y1 = Math.min(CANVAS_Y + CANVAS_H - 1, Math.round(py1));
+                if (x1 <= x0 || y1 <= y0) continue;
 
                 int pad = cellPx >= 6f ? 1 : 0;
                 int fx0 = Math.min(x1 - 1, x0 + pad);
@@ -439,6 +520,81 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 if (cellPx >= 6.5f) {
                     drawCellGlyph(g, x, z, k, fx0, fy0, fx1, fy1);
                 }
+            }
+        }
+
+        // Pass 3b: subtle 2D indicator for Plug-and-Play auxiliary vanilla redstone placements on empty track cells
+        var extras = WB.layout.extraPlacements();
+        if (!extras.isEmpty()) {
+            for (var ex : extras) {
+                if (WB.layout.get(ex.x(), ex.z()) != AcceleratorParts.Kind.EMPTY) continue;
+                float px0 = ox + ex.x() * cellPx;
+                float py0 = oz + ex.z() * cellPx;
+                float px1 = px0 + cellPx;
+                float py1 = py0 + cellPx;
+                if (px1 < CANVAS_X + 1 || px0 > CANVAS_X + CANVAS_W - 1
+                        || py1 < CANVAS_Y + 1 || py0 > CANVAS_Y + CANVAS_H - 1) continue;
+                int x0 = Math.max(CANVAS_X + 1, Math.round(px0));
+                int y0 = Math.max(CANVAS_Y + 1, Math.round(py0));
+                int x1 = Math.min(CANVAS_X + CANVAS_W - 1, Math.round(px1));
+                int y1 = Math.min(CANVAS_Y + CANVAS_H - 1, Math.round(py1));
+                if (x1 <= x0 || y1 <= y0) continue;
+                int col = switch (ex.blockId()) {
+                    case "minecraft:redstone_wire" -> 0xFFE03838;
+                    case "minecraft:comparator" -> 0xFFFF7A45;
+                    case "minecraft:repeater" -> 0xFFFF5252;
+                    case "minecraft:dropper" -> 0xFF8C96A4;
+                    case "minecraft:stone_button" -> 0xFFC8D0DC;
+                    default -> 0xFF4A505A;
+                };
+                if ("minecraft:smooth_stone".equals(ex.blockId())) {
+                    g.fill(x0, y0, x1, y1, col);
+                } else {
+                    int inset = cellPx >= 5f ? 1 : 0;
+                    int fx0 = Math.min(x1 - 1, x0 + inset);
+                    int fy0 = Math.min(y1 - 1, y0 + inset);
+                    int fx1 = Math.max(fx0 + 1, x1 - inset);
+                    int fy1 = Math.max(fy0 + 1, y1 - inset);
+                    g.fill(fx0, fy0, fx1, fy1, col);
+                }
+            }
+        }
+
+        // Subtle dashed redstone link inside the hollow ring showing Sensor -> Trigger target (C2 or SW)
+        var guide = cachedGuide;
+        if (guide != null && guide.usesSpeedTrigger() && guide.hasSensor()) {
+            BlockPos rsTarget = guide.effectiveMode() == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH
+                    ? guide.switchRingCell()
+                    : (guide.hasController2() ? guide.controller2().cell() : null);
+            if (rsTarget != null) {
+                drawCanvasDashedLine(g,
+                        ox + (guide.sensorCell().getX() + 0.5f) * cellPx,
+                        oz + (guide.sensorCell().getZ() + 0.5f) * cellPx,
+                        ox + (rsTarget.getX() + 0.5f) * cellPx,
+                        oz + (rsTarget.getZ() + 0.5f) * cellPx,
+                        0xBBFF4C4C);
+            }
+        }
+
+        // Crisp high-contrast pins + outlined inward 3x5 micro-tags (C1, C2, S, SW) with clean ring clearance
+        if (guide != null) {
+            float midPxX = ox + w * 0.5f * cellPx;
+            float midPxY = oz + l * 0.5f * cellPx;
+            if (guide.hasSensor()) {
+                drawKeyPin(g, ox, oz, cellPx, guide.sensorCell(), 0xFF9E8CFF, 0xFF231B45);
+                drawMicroTag(g, ox, oz, cellPx, guide.sensorCell(), midPxX, midPxY, false, "S", 0xFFE2DCFF, 0xCC7E6CE6);
+            }
+            if (guide.hasSwitchRing()) {
+                drawKeyPin(g, ox, oz, cellPx, guide.switchRingCell(), 0xFFFF5C8A, 0xFF3B0C1C);
+                drawMicroTag(g, ox, oz, cellPx, guide.switchRingCell(), midPxX, midPxY, false, "SW", 0xFFFFB8CE, 0xCCE83A6F);
+            }
+            if (guide.hasController1()) {
+                drawControllerPin(g, ox, oz, cellPx, guide.controller1(), 0xFFFF6E4A);
+                drawMicroTag(g, ox, oz, cellPx, guide.controller1().cell(), midPxX, midPxY, true, "C1", 0xFFFFAA91, 0xCCD95838);
+            }
+            if (guide.hasController2()) {
+                drawControllerPin(g, ox, oz, cellPx, guide.controller2(), 0xFFFFB24A);
+                drawMicroTag(g, ox, oz, cellPx, guide.controller2().cell(), midPxX, midPxY, true, "C2", 0xFFFFDA99, 0xCCD99336);
             }
         }
 
@@ -466,10 +622,129 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
             }
         }
 
+        // Show subtle 3D viewport focus window on 2D minimap whenever 3D view is zoomed in!
+        if (WB.previewZoom > 1.25f && !cachedPlacements.isEmpty()) {
+            drawPreviewFocusRect(g, ox, oz, cellPx);
+        }
+
         // Active part readout & bottom hint
         Component partShort = tr("accel.part_short." + WB.selectedPart.name().toLowerCase(Locale.ROOT));
         text(g, LEFT_X + 3, 160, LEFT_W - 6, tr("accel.selected_part", partShort), OritechTheme.TEXT_DARK);
         text(g, LEFT_X + 3, 212, LEFT_W - 6, tr("accel.canvas_hint"), OritechTheme.TEXT_DARK_MUTED);
+    }
+
+    private void drawCanvasLine(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, int color) {
+        float dx = x1 - x0, dy = y1 - y0;
+        int steps = Math.max(1, Math.min(200, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)))));
+        for (int i = 0; i <= steps; i++) {
+            int px = Math.round(x0 + dx * i / steps);
+            int py = Math.round(y0 + dy * i / steps);
+            if (px > CANVAS_X && px < CANVAS_X + CANVAS_W - 1 && py > CANVAS_Y && py < CANVAS_Y + CANVAS_H - 1) {
+                g.fill(px, py, px + 1, py + 1, color);
+            }
+        }
+    }
+
+    private void drawCanvasDashedLine(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, int color) {
+        float dx = x1 - x0, dy = y1 - y0;
+        int steps = Math.max(1, Math.min(200, (int) Math.ceil(Math.hypot(dx, dy))));
+        for (int i = 3; i < steps - 3; i++) {
+            if ((i % 6) >= 3) continue;
+            int px = Math.round(x0 + dx * i / steps);
+            int py = Math.round(y0 + dy * i / steps);
+            if (px > CANVAS_X + 1 && px < CANVAS_X + CANVAS_W - 2 && py > CANVAS_Y + 1 && py < CANVAS_Y + CANVAS_H - 2) {
+                g.fill(px, py, px + 1, py + 1, color);
+            }
+        }
+    }
+
+    private void drawMicroTag(GuiGraphicsExtractor g, float ox, float oz, float cellPx, BlockPos cell,
+                              float midPxX, float midPxY, boolean outsideTrack, String label, int fg, int border) {
+        float cx = ox + (cell.getX() + 0.5f) * cellPx;
+        float cy = oz + (cell.getZ() + 0.5f) * cellPx;
+        if (cx < CANVAS_X + 2 || cx > CANVAS_X + CANVAS_W - 2 || cy < CANVAS_Y + 2 || cy > CANVAS_Y + CANVAS_H - 2) {
+            return;
+        }
+        int textW = label.length() * 4 - 1;
+        int pillW = textW + 4;
+        int pillH = 9;
+        float vx = midPxX - cx;
+        float vy = midPxY - cy;
+        float vLen = (float) Math.hypot(vx, vy);
+        float shift = outsideTrack
+                ? Math.max(12f, cellPx * 1.7f + 5.5f)
+                : Math.max(9.5f, cellPx * 0.85f + 5.5f);
+        float effShift = vLen > 1f ? Math.min(shift, Math.max(9.5f, vLen * 0.85f)) : shift;
+        float tx = cx + (vLen > 1f ? (vx / vLen) * effShift : 0f) - pillW * 0.5f;
+        float ty = cy + (vLen > 1f ? (vy / vLen) * effShift : -effShift) - pillH * 0.5f;
+        int x0 = Math.clamp(Math.round(tx), CANVAS_X + 2, CANVAS_X + CANVAS_W - 2 - pillW);
+        int y0 = Math.clamp(Math.round(ty), CANVAS_Y + 2, CANVAS_Y + CANVAS_H - 2 - pillH);
+        g.fill(x0, y0, x0 + pillW, y0 + pillH, 0xE810141B);
+        g.outline(x0, y0, pillW, pillH, border);
+        int gx = x0 + 2;
+        for (int i = 0; i < label.length(); i++) {
+            drawMicroChar(g, gx, y0 + 2, label.charAt(i), fg);
+            gx += 4;
+        }
+    }
+
+    private static void drawMicroChar(GuiGraphicsExtractor g, int x, int y, char ch, int color) {
+        int bits = switch (ch) {
+            case 'C' -> 0b111_100_100_100_111;
+            case '1' -> 0b010_110_010_010_111;
+            case '2' -> 0b111_001_111_100_111;
+            case 'S' -> 0b111_100_111_001_111;
+            case 'W' -> 0b101_101_101_111_101;
+            default -> 0;
+        };
+        for (int row = 0; row < 5; row++) {
+            for (int col = 0; col < 3; col++) {
+                int shift = (4 - row) * 3 + (2 - col);
+                if (((bits >> shift) & 1) != 0) {
+                    g.fill(x + col, y + row, x + col + 1, y + row + 1, color);
+                }
+            }
+        }
+    }
+
+    private void drawKeyPin(GuiGraphicsExtractor g, float ox, float oz, float cellPx,
+                            BlockPos cell, int brightColor, int darkCore) {
+        int cx = Math.round(ox + (cell.getX() + 0.5f) * cellPx);
+        int cy = Math.round(oz + (cell.getZ() + 0.5f) * cellPx);
+        int r = Math.max(2, Math.min(4, Math.round(cellPx * 0.45f)));
+        if (cx - r < CANVAS_X + 1 || cx + r >= CANVAS_X + CANVAS_W - 1
+                || cy - r < CANVAS_Y + 1 || cy + r >= CANVAS_Y + CANVAS_H - 1) return;
+        g.fill(cx - r, cy - r, cx + r + 1, cy + r + 1, brightColor);
+        if (r >= 2) g.fill(cx - r + 1, cy - r + 1, cx + r, cy + r, darkCore);
+        g.fill(cx, cy, cx + 1, cy + 1, brightColor);
+    }
+
+    private void drawControllerPin(GuiGraphicsExtractor g, float ox, float oz, float cellPx,
+                                   AcceleratorRedstoneGuide.ControllerPoint ctrl, int color) {
+        drawKeyPin(g, ox, oz, cellPx, ctrl.cell(), color, 0xFF3A120A);
+        // Tiny yellow launch direction indicator tip showing CCW/CW launch vector!
+        int[] launch = AcceleratorOrientationSolver.controllerLaunchVector(ctrl.facing());
+        int[] entry = AcceleratorOrientationSolver.controllerEntryOffset(ctrl.facing());
+        int lx = Math.round(ox + (ctrl.cell().getX() + entry[0] + 0.5f + launch[0] * 0.9f) * cellPx);
+        int ly = Math.round(oz + (ctrl.cell().getZ() + entry[1] + 0.5f + launch[1] * 0.9f) * cellPx);
+        if (lx > CANVAS_X + 1 && lx < CANVAS_X + CANVAS_W - 2 && ly > CANVAS_Y + 1 && ly < CANVAS_Y + CANVAS_H - 2) {
+            g.fill(lx - 1, ly - 1, lx + 1, ly + 1, 0xFFFFF07A);
+        }
+    }
+
+    private void drawPreviewFocusRect(GuiGraphicsExtractor g, float ox, float oz, float cellPx) {
+        int[] b = AssemblyPreview.computeOccupiedBounds(cachedPlacements, WB.layout.width(), WB.layout.length());
+        float spanW = Math.max(2f, (b[1] - b[0]) / WB.previewZoom);
+        float spanL = Math.max(2f, (b[3] - b[2]) / WB.previewZoom);
+        float fcx = (b[0] + b[1]) * 0.5f + WB.previewPanX;
+        float fcz = (b[2] + b[3]) * 0.5f + WB.previewPanZ;
+        int x0 = Math.clamp(Math.round(ox + (fcx - spanW * 0.5f) * cellPx), CANVAS_X + 1, CANVAS_X + CANVAS_W - 2);
+        int y0 = Math.clamp(Math.round(oz + (fcz - spanL * 0.5f) * cellPx), CANVAS_Y + 1, CANVAS_Y + CANVAS_H - 2);
+        int x1 = Math.clamp(Math.round(ox + (fcx + spanW * 0.5f) * cellPx), CANVAS_X + 2, CANVAS_X + CANVAS_W - 1);
+        int y1 = Math.clamp(Math.round(oz + (fcz + spanL * 0.5f) * cellPx), CANVAS_Y + 2, CANVAS_Y + CANVAS_H - 1);
+        if (x1 - x0 >= 4 && y1 - y0 >= 4) {
+            g.outline(x0, y0, x1 - x0, y1 - y0, 0xCCFFFFFF);
+        }
     }
 
     private void drawCellGlyph(GuiGraphicsExtractor g, int gx, int gz, AcceleratorParts.Kind k,
@@ -489,8 +764,8 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 g.fill(cx - 1, cy - 1, cx + 2, cy + 2, 0xFF102028);
             }
         } else if (k == AcceleratorParts.Kind.MOTOR) {
-            g.fill(cx, y0 + 1, cx + 1, y1 - 1, 0xFF102A1A);
-            g.fill(x0 + 1, cy, x1 - 1, cy + 1, 0xFF102A1A);
+            g.fill(cx, y0 + 1, cx + 1, y1 - 1, 0xFF3D2E08);
+            g.fill(x0 + 1, cy, x1 - 1, cy + 1, 0xFF3D2E08);
         }
     }
 
@@ -505,10 +780,11 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
     }
 
     private void drawCenterScene(GuiGraphicsExtractor g) {
-        text(g, CENTER_X + 4, 33, 74, tr("accel.scene_title"), OritechTheme.TEXT_DARK);
+        text(g, CENTER_X + 4, 33, 66, tr("accel.scene_title"), OritechTheme.TEXT_DARK);
         OritechTheme.inset(g, PREVIEW_X, PREVIEW_Y, PREVIEW_W, PREVIEW_H);
         if (!cachedPlacements.isEmpty()) {
-            AssemblyPreview.BeamOverlay overlay = null;
+            var markers = buildPreviewMarkers();
+            AssemblyPreview.BeamOverlay overlay;
             if (WB.showBeam3d) {
                 var particles = new ArrayList<float[]>(2);
                 var sim = WB.simulation;
@@ -519,17 +795,67 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                         particles.add(new float[]{ (float) dot.x(), (float) dot.z(), Float.intBitsToFloat(rgb) });
                     }
                 }
-                overlay = new AssemblyPreview.BeamOverlay(cachedBeamSegments, particles);
+                overlay = new AssemblyPreview.BeamOverlay(cachedBeamSegments, particles, markers);
+            } else {
+                overlay = new AssemblyPreview.BeamOverlay(List.of(), List.of(), markers);
             }
             AssemblyPreview.drawAccelerator(g, cachedPlacements,
                     WB.layout.width(), WB.layout.length(),
                     WB.previewOrientation, WB.previewZoom,
+                    WB.previewPanX, WB.previewPanZ,
                     PREVIEW_X + 1, PREVIEW_Y + 1, PREVIEW_W - 2, PREVIEW_H - 2,
                     overlay);
+            // Advance stratum so the HUD hint strip + zoom readout always composite IN FRONT of the PiP texture!
+            g.nextStratum();
+            int hudTop = PREVIEW_Y + PREVIEW_H - 14;
+            g.fill(PREVIEW_X + 1, hudTop, PREVIEW_X + PREVIEW_W - 1, PREVIEW_Y + PREVIEW_H - 1, 0xC814181E);
+            g.fill(PREVIEW_X + 1, hudTop, PREVIEW_X + PREVIEW_W - 1, hudTop + 1, 0x553A4452);
+            String zoomStr = String.format(Locale.ROOT, "%.1fx", WB.previewZoom);
+            int zoomW = Minecraft.getInstance().font.width(zoomStr);
+            int hudTextY = hudTop + 3;
+            text(g, PREVIEW_X + 4, hudTextY, PREVIEW_W - 12 - zoomW,
+                    tr("accel.preview_hud_hint"), OritechTheme.TEXT_MUTED);
+            text(g, PREVIEW_X + PREVIEW_W - 4 - zoomW, hudTextY, zoomW + 2,
+                    Component.literal(zoomStr), OritechTheme.CYAN_BRIGHT);
         } else {
-            paragraph(g, PREVIEW_X + 8, PREVIEW_Y + 60, PREVIEW_W - 16, 4,
+            paragraph(g, PREVIEW_X + 8, PREVIEW_Y + 54, PREVIEW_W - 16, 4,
                     tr("accel.empty_canvas"), OritechTheme.TEXT_MUTED);
         }
+    }
+
+    private List<float[]> buildPreviewMarkers() {
+        var markers = new ArrayList<float[]>(6);
+        var guide = cachedGuide;
+        if (guide != null) {
+            if (guide.hasController1()) {
+                BlockPos c = guide.controller1().cell();
+                markers.add(new float[]{ c.getX(), c.getZ(), Float.intBitsToFloat(0xFFFF6E4A) });
+            }
+            if (guide.hasController2()) {
+                BlockPos c = guide.controller2().cell();
+                markers.add(new float[]{ c.getX(), c.getZ(), Float.intBitsToFloat(0xFFFFB24A) });
+            }
+            if (guide.hasSensor()) {
+                BlockPos s = guide.sensorCell();
+                markers.add(new float[]{ s.getX(), s.getZ(), Float.intBitsToFloat(0xFF9E8CFF) });
+            }
+            if (guide.hasSwitchRing()) {
+                BlockPos sw = guide.switchRingCell();
+                markers.add(new float[]{ sw.getX(), sw.getZ(), Float.intBitsToFloat(0xFFE83A6F) });
+            }
+        }
+        var sim = WB.simulation;
+        if (sim != null) {
+            if (sim.failureCell() != null) {
+                BlockPos f = sim.failureCell();
+                markers.add(new float[]{ f.getX(), f.getZ(), Float.intBitsToFloat(0xFFFF3B42) });
+            }
+            if (sim.collisionCell() != null) {
+                BlockPos col = sim.collisionCell();
+                markers.add(new float[]{ col.getX(), col.getZ(), Float.intBitsToFloat(0xFFFFE45C) });
+            }
+        }
+        return markers;
     }
 
     private void drawRightPanel(GuiGraphicsExtractor g, ClientRuntimeConfig.Compatibility compat) {
@@ -575,8 +901,8 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
     }
 
     private void drawTelemetryReport(GuiGraphicsExtractor g, ClientRuntimeConfig.Compatibility compat) {
-        int tx = REPORT_X + 5;
-        int tw = REPORT_W - 10;
+        int tx = REPORT_X + 4;
+        int tw = REPORT_W - 8;
         if (compat == ClientRuntimeConfig.Compatibility.WAITING) {
             paragraph(g, tx, REPORT_Y + 6, tw, 5, tr("waiting"), OritechTheme.TEXT_MUTED);
             return;
@@ -618,15 +944,15 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
         int y = REPORT_Y + 5;
         text(g, tx, y, tw, outcome, outcomeColor);
         y += 13;
-        String unit = WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE ? "J" : "m/s";
+        String unit = WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE ? "J" : tr("accel.unit.ms").getString();
         text(g, tx, y, tw, tr("accel.stat.target", target, unit), OritechTheme.CYAN_BRIGHT);
         y += 12;
-        text(g, tx, y, tw, tr("accel.stat.peak", sim.peakSpeed()), OritechTheme.TEXT_LIGHT);
+        text(g, tx, y, tw, tr("accel.stat.peak_laps", sim.peakSpeed(), sim.lapsCompleted()), OritechTheme.TEXT_LIGHT);
         y += 12;
-        text(g, tx, y, tw, tr("accel.stat.laps", sim.lapsCompleted()), OritechTheme.CYAN_BRIGHT);
-        y += 12;
+        boolean timeWarn = WB.lastDesignResult != null && WB.lastDesignResult.timeLimitMissed();
         text(g, tx, y, tw, tr("accel.stat.time",
-                String.format(Locale.ROOT, "%.1f", sim.secondsElapsed()), sim.ticksElapsed()), OritechTheme.TEXT_LIGHT);
+                String.format(Locale.ROOT, "%.1f", sim.secondsElapsed()), sim.ticksElapsed()),
+                timeWarn ? OritechTheme.STATUS_WARN : OritechTheme.TEXT_LIGHT);
         y += 12;
         text(g, tx, y, tw, tr("accel.stat.rf", formatRf(sim.totalMotorRf())), OritechTheme.ORANGE_BRIGHT);
         y += 12;
@@ -634,17 +960,25 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 OritechTheme.TEXT_MUTED);
         y += 12;
         long cap = ClientRuntimeConfig.acceleratorConfig().motorRfCapacity();
-        text(g, tx, y, tw, tr("accel.stat.motor_peak", formatRfShort(sim.peakSingleMotorRf()), formatRfShort(cap)),
-                sim.motorBufferExceeded() ? OritechTheme.STATUS_ALERT : OritechTheme.TEXT_MUTED);
+        boolean tickOverload = sim.singleTickMotorOverload(cap);
+        int motorCol = tickOverload ? OritechTheme.STATUS_ALERT
+                : (sim.motorBufferExceeded() ? OritechTheme.STATUS_WARN : OritechTheme.TEXT_MUTED);
+        text(g, tx, y, tw, tr("accel.stat.motor_tick", formatRfShort(sim.peakMotorRfPerTick()), formatRfShort(cap)), motorCol);
         y += 12;
-        text(g, tx, y, tw, tr("accel.stat.sensor", sim.maxSensorComparator(), sim.targetSensorComparator()),
-                OritechTheme.TEXT_LIGHT);
+        int triggerLvl = AcceleratorConfig.guaranteedTriggerComparator(target);
+        int triggerMin = AcceleratorConfig.minSpeedForComparator(triggerLvl) - 1;
+        text(g, tx, y, tw, tr("accel.stat.trigger", triggerLvl, triggerMin), OritechTheme.CYAN_BRIGHT);
         y += 12;
         if (WB.designStatus != null) {
-            text(g, tx, y, tw, WB.designStatus, OritechTheme.CYAN_BRIGHT);
+            int stCol = WB.designStatusWarning ? OritechTheme.STATUS_WARN : OritechTheme.STATUS_OK;
+            text(g, tx, y, tw, WB.designStatus, stCol);
         } else {
             text(g, tx, y, tw, tr("accel.stat.tachyon", formatRf(sim.estimatedTachyonRf())),
                     sim.estimatedTachyonRf() > 0 ? OritechTheme.STATUS_OK : OritechTheme.TEXT_MUTED);
+        }
+        // Subtle 10th line if space permits and designStatus replaced tachyon line
+        if (WB.designStatus != null && sim.estimatedTachyonRf() > 0) {
+            text(g, tx, y + 12, tw, tr("accel.stat.tachyon", formatRf(sim.estimatedTachyonRf())), OritechTheme.STATUS_OK);
         }
     }
 
@@ -739,8 +1073,11 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 g.fill(bx + 3, PALETTE_Y + 3, bx + PALETTE_BTN - 3, PALETTE_Y + PALETTE_BTN - 3, kind.color());
             }
             if (kind == AcceleratorParts.Kind.SWITCH_RING) {
-                g.fill(bx + PALETTE_BTN - 5, PALETTE_Y + 2, bx + PALETTE_BTN - 2, PALETTE_Y + 5, 0xFFE6A82E);
+                g.fill(bx + PALETTE_BTN - 5, PALETTE_Y + 2, bx + PALETTE_BTN - 2, PALETTE_Y + 5, 0xFFE83A6F);
             }
+            // Color-coded legend dot in bottom-right corner linking palette icons directly to 2D map colors
+            g.fill(bx + PALETTE_BTN - 5, PALETTE_Y + PALETTE_BTN - 5, bx + PALETTE_BTN - 1, PALETTE_Y + PALETTE_BTN - 1, 0xFF14181E);
+            g.fill(bx + PALETTE_BTN - 4, PALETTE_Y + PALETTE_BTN - 4, bx + PALETTE_BTN - 2, PALETTE_Y + PALETTE_BTN - 2, kind.color());
             if (WB.selectedPart == kind) {
                 g.outline(bx, PALETTE_Y, PALETTE_BTN, PALETTE_BTN, 0xFFFFDA66);
             }
@@ -813,13 +1150,45 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
         list.add(new Control(89, 192, 30, 14, Component.literal("✕"), tr("accel.clear"),
                 true, OritechTheme.ButtonStyle.RED, WB::clearLayout));
 
-        // Column 2 (Center) 3D scene header controls + bottom Auto-Design button
-        list.add(new Control(205, 31, 46, 13,
+        // Column 2 (Center) 3D scene header controls + Quick-Focus POI Bar + bottom Auto-Design button
+        list.add(new Control(197, 31, 54, 13,
                 tr(WB.showBeam3d ? "accel.beam_on" : "accel.beam_off"), tr("accel.beam_tip"), true,
                 WB.showBeam3d ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
                 () -> WB.showBeam3d = !WB.showBeam3d));
         list.add(new Control(253, 31, 26, 13, Component.literal("1:1"), tr("accel.reset_view"), true,
                 OritechTheme.ButtonStyle.DARK, WB::resetPreviewView));
+
+        var guide = cachedGuide;
+        list.add(new Control(PREVIEW_X, POI_Y, 34, POI_H, tr("accel.poi.fit"), tr("accel.poi.fit_tip"),
+                true, OritechTheme.ButtonStyle.DARK, WB::resetPreviewView));
+        list.add(new Control(PREVIEW_X + 36, POI_Y, 27, POI_H, Component.literal("C1"), tr("accel.poi.c1_tip"),
+                guide != null && guide.hasController1(), OritechTheme.ButtonStyle.DARK, () -> {
+                    if (cachedGuide != null && cachedGuide.hasController1()) {
+                        BlockPos c = cachedGuide.controller1().cell();
+                        WB.focusPreviewOn(c.getX(), c.getZ(), 3.4f);
+                    }
+                }));
+        list.add(new Control(PREVIEW_X + 65, POI_Y, 27, POI_H, Component.literal("C2"), tr("accel.poi.c2_tip"),
+                guide != null && guide.hasController2(), OritechTheme.ButtonStyle.DARK, () -> {
+                    if (cachedGuide != null && cachedGuide.hasController2()) {
+                        BlockPos c = cachedGuide.controller2().cell();
+                        WB.focusPreviewOn(c.getX(), c.getZ(), 3.4f);
+                    }
+                }));
+        list.add(new Control(PREVIEW_X + 94, POI_Y, 26, POI_H, Component.literal("S"), tr("accel.poi.sensor_tip"),
+                guide != null && guide.hasSensor(), OritechTheme.ButtonStyle.DARK, () -> {
+                    if (cachedGuide != null && cachedGuide.hasSensor()) {
+                        BlockPos s = cachedGuide.sensorCell();
+                        WB.focusPreviewOn(s.getX(), s.getZ(), 3.4f);
+                    }
+                }));
+        list.add(new Control(PREVIEW_X + 122, POI_Y, 28, POI_H, Component.literal("SW"), tr("accel.poi.switch_tip"),
+                guide != null && guide.hasSwitchRing(), OritechTheme.ButtonStyle.DARK, () -> {
+                    if (cachedGuide != null && cachedGuide.hasSwitchRing()) {
+                        BlockPos sw = cachedGuide.switchRingCell();
+                        WB.focusPreviewOn(sw.getX(), sw.getZ(), 3.4f);
+                    }
+                }));
 
         boolean usable = ClientRuntimeConfig.isAcceleratorUsable();
         list.add(new Control(PREVIEW_X, 206, PREVIEW_W, 18, tr("auto"), tr("accel.auto.open_tip"),
@@ -844,18 +1213,24 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
                 showMaterials ? OritechTheme.ButtonStyle.ORANGE : OritechTheme.ButtonStyle.DARK,
                 () -> showMaterials = !showMaterials));
 
-        // Column 3 Controls Row 2: Run/Pause + Speed
-        list.add(new Control(TARGET_X, 78, 80, 14,
+        // Column 3 Controls Row 2: Run/Pause + Speed + Redstone Setup Assistant!
+        list.add(new Control(TARGET_X, 78, 41, 14,
                 tr(WB.playing ? "pause" : "run"), tr(WB.playing ? "control.pause" : "control.run"),
                 usable, WB.playing ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
                 () -> {
                     WB.playing = !WB.playing;
                     if (WB.playing && WB.simulation == null) WB.resimulate();
                 }));
-        list.add(new Control(TARGET_X + 82, 78, 40, 14,
+        list.add(new Control(TARGET_X + 42, 78, 23, 14,
                 Component.literal(WB.playbackSpeed + "x"), tr("accel.speed_tip"), true,
                 OritechTheme.ButtonStyle.DARK,
                 () -> WB.playbackSpeed = WB.playbackSpeed == 1 ? 4 : WB.playbackSpeed == 4 ? 12 : 1));
+        list.add(new Control(TARGET_X + 66, 78, 56, 14,
+                tr("accel.rs.btn"), tr("accel.rs.btn_tip"), true,
+                OritechTheme.ButtonStyle.ORANGE, () -> {
+                    var mc = Minecraft.getInstance();
+                    mc.setScreen(new AcceleratorRedstoneScreen(mc.screen));
+                }));
 
         // Blueprint Card buttons
         boolean validWrite = usable && WB.layout.validationErrors().isEmpty();
@@ -995,7 +1370,7 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
             return true;
         }
         if (inPreview(x, y)) {
-            WB.previewZoom = AssemblyPreview.clampZoom(WB.previewZoom * (dy > 0 ? 1.15f : 1f / 1.15f));
+            WB.previewZoom = AssemblyPreview.clampAcceleratorZoom(WB.previewZoom * (dy > 0 ? 1.18f : 1f / 1.18f));
             return true;
         }
         if (showMaterials && inReport(x, y)) {
@@ -1024,20 +1399,97 @@ public final class AcceleratorSimulatorWidget implements IRecipeWidget {
             int[] cell = canvasCell(x, y);
             if (cell != null) {
                 var k = WB.layout.get(cell[0], cell[1]);
-                Component name = k == AcceleratorParts.Kind.EMPTY ? tr("empty")
-                        : tr("accel.part." + k.name().toLowerCase(Locale.ROOT));
+                Component name;
+                if (k != AcceleratorParts.Kind.EMPTY) {
+                    name = tr("accel.part." + k.name().toLowerCase(Locale.ROOT));
+                } else {
+                    String extraId = findTopExtraBlockId(cell[0], cell[1]);
+                    if (extraId != null) {
+                        var parsed = Identifier.tryParse(extraId);
+                        if (parsed != null && BuiltInRegistries.BLOCK.containsKey(parsed)) {
+                            name = BuiltInRegistries.BLOCK.getValue(parsed).getName();
+                        } else {
+                            name = Component.literal(extraId);
+                        }
+                    } else {
+                        name = tr("empty");
+                    }
+                }
                 tooltip.add(Component.empty().append(name)
                         .append(Component.literal(" (" + (cell[0] + 1) + ", " + (cell[1] + 1) + ")").withStyle(ChatFormatting.GRAY)));
                 var props = cachedSolved.get(AcceleratorLayout.pack(cell[0], cell[1]));
                 if (props != null && !props.isEmpty()) {
-                    tooltip.add(Component.literal(props.toString()).withStyle(ChatFormatting.AQUA));
+                    Component detail = describeCellProps(k, props);
+                    if (detail != null) {
+                        tooltip.add(detail.copy().withStyle(ChatFormatting.AQUA));
+                    }
                 }
                 tooltip.add(tr("accel.canvas_tip").copy().withStyle(ChatFormatting.DARK_GRAY));
             }
             return;
         }
         if (inPreview(x, y)) {
-            tooltip.add(tr("preview_orbit_tip"));
+            tooltip.add(tr("accel.preview_pan_tip"));
+            return;
+        }
+        if (!showMaterials && inReport(x, y) && WB.simulation != null) {
+            addReportTooltip(tooltip, y);
+        }
+    }
+
+    private static String findTopExtraBlockId(int x, int z) {
+        String best = null;
+        int bestY = -1;
+        for (var p : WB.layout.extraPlacements()) {
+            if (p.x() == x && p.z() == z && p.y() >= bestY) {
+                bestY = p.y();
+                best = p.blockId();
+            }
+        }
+        return best;
+    }
+
+    private Component describeCellProps(AcceleratorParts.Kind k, Map<String, String> props) {
+        String facing = props.getOrDefault("facing", "north");
+        Component dirName = tr("face." + facing);
+        return switch (k) {
+            case RING -> {
+                String bent = props.getOrDefault("bent", "0");
+                yield "0".equals(bent) ? tr("accel.cell_straight", dirName) : tr("accel.cell_bent45", dirName);
+            }
+            case SWITCH_RING -> tr("accel.cell_switch", dirName);
+            case MOTOR -> tr("accel.cell_motor", dirName);
+            case SENSOR -> tr("accel.cell_sensor");
+            case CONTROLLER -> tr("accel.cell_controller", dirName);
+            case TACHYON_COLLECTOR -> tr("accel.cell_collector", dirName);
+            default -> null;
+        };
+    }
+
+    private void addReportTooltip(ITooltipBuilder tooltip, double y) {
+        var sim = WB.simulation;
+        int relY = (int) (y - REPORT_Y);
+        int target = WB.effectiveTargetSpeed();
+        if (((relY >= 40 && relY < 54) || (relY >= 101 && relY < 115))
+                && WB.lastDesignResult != null && WB.lastDesignResult.timeLimitMissed()) {
+            String reqSec = String.format(Locale.ROOT, "%.1f", WB.lastDesignResult.requestedMaxTicks() / 20.0);
+            String gotSec = String.format(Locale.ROOT, "%.1f", sim.secondsElapsed());
+            tooltip.add(tr("accel.tip.time_impossible", reqSec, gotSec).copy().withStyle(ChatFormatting.GOLD));
+            tooltip.add(tr("accel.tip.time_physics").copy().withStyle(ChatFormatting.GRAY));
+        } else if (relY >= 76 && relY < 90) {
+            long cap = ClientRuntimeConfig.acceleratorConfig().motorRfCapacity();
+            tooltip.add(tr("accel.tip.motor_rf",
+                    formatRf(sim.peakMotorRfPerTick()),
+                    formatRf(sim.peakSingleMotorRf()),
+                    formatRf(cap)).copy().withStyle(ChatFormatting.GOLD));
+            if (sim.motorBufferExceeded()) {
+                tooltip.add(tr("accel.tip.motor_cables").copy().withStyle(ChatFormatting.GRAY));
+            }
+        } else if (relY >= 89 && relY < 101) {
+            int triggerLvl = AcceleratorConfig.guaranteedTriggerComparator(target);
+            int minSpd = AcceleratorConfig.minSpeedForComparator(triggerLvl) - 1;
+            tooltip.add(tr("accel.tip.trigger_detail", triggerLvl, minSpd).copy().withStyle(ChatFormatting.AQUA));
+            tooltip.add(tr("accel.tip.trigger_open_rs").copy().withStyle(ChatFormatting.GRAY));
         }
     }
 
