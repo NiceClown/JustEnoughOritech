@@ -1,7 +1,10 @@
 package com.justenoughoritech.compat.jei;
 
+import com.justenoughoritech.accel.AcceleratorDesigner;
 import com.justenoughoritech.accel.AcceleratorParts;
 import com.justenoughoritech.client.AcceleratorSimulatorWidget;
+import com.justenoughoritech.client.AcceleratorTargetPickerScreen;
+import com.justenoughoritech.client.AcceleratorWorkbench;
 import com.justenoughoritech.client.SimulatorWidget;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
@@ -165,6 +168,34 @@ public final class JEIPlugin implements IModPlugin {
 
         @Override public void createRecipeExtras(mezz.jei.api.gui.widgets.IRecipeExtrasBuilder builder,
                                                  AcceleratorRecipe recipe, IFocusGroup focuses) {
+            if (AcceleratorSimulatorWidget.uiMode() == AcceleratorSimulatorWidget.UiMode.SIMPLE
+                    && focuses != null && !focuses.isEmpty()) {
+                var wb = AcceleratorWorkbench.INSTANCE;
+                var recipes = wb.recipes();
+                if (!recipes.isEmpty()) {
+                    var focusedOutput = focuses.getItemStackFocuses(RecipeIngredientRole.OUTPUT)
+                            .map(f -> f.getTypedValue().getIngredient())
+                            .filter(s -> s != null && !s.isEmpty())
+                            .findFirst();
+                    if (focusedOutput.isPresent()) {
+                        Identifier key = BuiltInRegistries.ITEM.getKey(focusedOutput.get().getItem());
+                        if (key != null) {
+                            String targetId = key.toString();
+                            for (int i = 0; i < recipes.size(); i++) {
+                                var r = recipes.get(i);
+                                if (targetId.equals(r.outputId())) {
+                                    if (wb.goalMode != AcceleratorDesigner.GoalMode.COLLISION_RECIPE
+                                            || wb.selectedRecipeIndex != i) {
+                                        wb.applySimpleTargetChoice(
+                                                new AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice(i, r));
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             builder.addWidget(new AcceleratorSimulatorWidget());
         }
     }

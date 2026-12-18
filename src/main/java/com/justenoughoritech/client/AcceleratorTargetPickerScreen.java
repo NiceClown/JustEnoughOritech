@@ -133,29 +133,47 @@ public final class AcceleratorTargetPickerScreen extends Screen {
         }
 
         AcceleratorConfig cfg = ClientRuntimeConfig.acceleratorConfig();
-        addSpecialRow(AcceleratorDesigner.GoalMode.NETHER_PORTAL, cfg.netherPortalSpeed(), "minecraft:obsidian");
-        addSpecialRow(AcceleratorDesigner.GoalMode.END_PORTAL, cfg.endPortalSpeed(), "minecraft:end_portal_frame");
-        String bhIcon = BuiltInRegistries.ITEM.containsKey(Identifier.parse("oritech:black_hole_block"))
-                ? "oritech:black_hole_block" : "minecraft:ender_eye";
-        addSpecialRow(AcceleratorDesigner.GoalMode.BLACK_HOLE, cfg.blackHoleSpeed(), bhIcon);
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.NETHER_PORTAL)) {
+            addSpecialRow(AcceleratorDesigner.GoalMode.NETHER_PORTAL, cfg.requiredNetherPortalEnergy(),
+                    cfg.netherPortalSpeed(), "minecraft:obsidian");
+        }
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.END_PORTAL)) {
+            addSpecialRow(AcceleratorDesigner.GoalMode.END_PORTAL, cfg.requiredEndPortalEnergy(),
+                    cfg.endPortalSpeed(), "minecraft:end_portal_frame");
+        }
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.BLACK_HOLE)) {
+            String bhIcon = BuiltInRegistries.ITEM.containsKey(Identifier.parse("oritech:black_hole_block"))
+                    ? "oritech:black_hole_block" : "minecraft:ender_eye";
+            addSpecialRow(AcceleratorDesigner.GoalMode.BLACK_HOLE, cfg.requiredBlackHoleSpeed(),
+                    cfg.blackHoleSpeed(), bhIcon);
+        }
         addSpecialRow(AcceleratorDesigner.GoalMode.CUSTOM_SPEED, AcceleratorWorkbench.INSTANCE.customTargetSpeed,
-                "oritech:accelerator_sensor");
+                AcceleratorWorkbench.INSTANCE.customTargetSpeed, "oritech:accelerator_sensor");
         rebuildFiltered();
     }
 
-    private void addSpecialRow(AcceleratorDesigner.GoalMode mode, int speed, String iconId) {
+    private void addSpecialRow(AcceleratorDesigner.GoalMode mode, int effectiveValue, int rawCfgValue, String iconId) {
         String title = tr("accel.goal." + mode.name().toLowerCase(Locale.ROOT)).getString();
-        String key = (title + " " + mode.name() + " " + speed + " m/s portal special").toLowerCase(Locale.ROOT);
+        List<String> inA = mode.fixedInputAIds();
+        List<String> inB = mode.fixedInputBIds();
+        boolean isJoules = mode.isCollisionGoal();
+        var key = new StringBuilder();
+        key.append(title).append(' ').append(mode.name()).append(' ')
+                .append(effectiveValue).append(' ').append(rawCfgValue).append(' ')
+                .append(isJoules ? "j " : "m/s ").append("portal special ");
+        for (String a : inA) {
+            key.append(a).append(' ').append(itemDisplayName(a)).append(' ');
+        }
         allRows.add(new RowData(
-                new TargetChoice.SpecialChoice(mode, speed),
+                new TargetChoice.SpecialChoice(mode, effectiveValue),
                 iconId,
                 1,
                 title,
-                List.of(),
-                List.of(),
-                speed,
-                false,
-                key
+                inA,
+                inB,
+                effectiveValue,
+                isJoules,
+                key.toString().toLowerCase(Locale.ROOT)
         ));
     }
 
@@ -412,13 +430,16 @@ public final class AcceleratorTargetPickerScreen extends Screen {
                 text.line(g, font, Component.literal(row.displayTitle()), lx + 25, ry + 6, 158,
                         current || hovered ? OritechTheme.TEXT_LIGHT : OritechTheme.TEXT_MUTED, false);
 
-                // Inputs A + B (or Special Beam badge)
-                if (row.choice() instanceof TargetChoice.RecipeChoice) {
+                // Inputs A + B (for collision recipes & portal collisions) or Beam target badge
+                if (!row.inputAIds().isEmpty() && !row.inputBIds().isEmpty()) {
                     ItemStack inA = cyclingIcon(row.inputAIds(), cycleStep);
                     ItemStack inB = cyclingIcon(row.inputBIds(), cycleStep);
                     if (!inA.isEmpty()) g.fakeItem(inA, lx + 188, ry + 2);
                     text.line(g, font, Component.literal("+"), lx + 207, ry + 6, 8, OritechTheme.TEXT_MUTED, false);
                     if (!inB.isEmpty()) g.fakeItem(inB, lx + 216, ry + 2);
+                } else if (row.choice() instanceof TargetChoice.SpecialChoice sc
+                        && sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+                    text.line(g, font, tr("accel.picker.bh_beam"), lx + 188, ry + 6, 80, OritechTheme.CYAN_BRIGHT, false);
                 } else {
                     text.line(g, font, tr("accel.picker.special_beam"), lx + 188, ry + 6, 80, OritechTheme.TEXT_MUTED, false);
                 }
@@ -450,16 +471,36 @@ public final class AcceleratorTargetPickerScreen extends Screen {
         // Hover tooltip on row
         if (hoveredRow != null) {
             var tip = new ArrayList<Component>();
+            var cfg = ClientRuntimeConfig.acceleratorConfig();
             tip.add(Component.literal(hoveredRow.displayTitle()).withStyle(ChatFormatting.WHITE));
             if (hoveredRow.choice() instanceof TargetChoice.RecipeChoice rc) {
                 tip.add(Component.literal(rc.recipe().recipeId()).withStyle(ChatFormatting.DARK_GRAY));
                 tip.add(formatIngredientTip("accel.picker.tip_input_a", hoveredRow.inputAIds()));
                 tip.add(formatIngredientTip("accel.picker.tip_input_b", hoveredRow.inputBIds()));
+            } else if (hoveredRow.choice() instanceof TargetChoice.SpecialChoice sc) {
+                if (sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL
+                        || sc.mode() == AcceleratorDesigner.GoalMode.NETHER_PORTAL) {
+                    tip.add(formatIngredientTip("accel.picker.tip_input_a", hoveredRow.inputAIds()));
+                    tip.add(formatIngredientTip("accel.picker.tip_input_b", hoveredRow.inputBIds()));
+                    int rawThreshold = sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL
+                            ? cfg.endPortalSpeed() : cfg.netherPortalSpeed();
+                    tip.add(tr("accel.picker.tip_portal_threshold",
+                            String.format(Locale.ROOT, "%,d", rawThreshold),
+                            String.format(Locale.ROOT, "%,d", hoveredRow.energyOrSpeed()))
+                            .copy().withStyle(ChatFormatting.YELLOW));
+                    tip.add(tr(sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL
+                            ? "accel.picker.tip_end_portal_warn" : "accel.picker.tip_nether_portal_warn")
+                            .copy().withStyle(ChatFormatting.RED));
+                } else if (sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+                    tip.add(tr("accel.picker.tip_bh_target",
+                            String.format(Locale.ROOT, "%,d", cfg.blackHoleSpeed()))
+                            .copy().withStyle(ChatFormatting.YELLOW));
+                }
             }
             tip.add(tr("accel.picker.tip_energy",
                     String.format(Locale.ROOT, "%,d %s", hoveredRow.energyOrSpeed(), hoveredRow.isJoules() ? "J" : "m/s"))
                     .copy().withStyle(ChatFormatting.GOLD));
-            float reqBend = ClientRuntimeConfig.acceleratorConfig().requiredBendDistanceFor(hoveredRow.energyOrSpeed());
+            float reqBend = cfg.requiredBendDistanceFor(hoveredRow.energyOrSpeed());
             tip.add(tr("accel.picker.tip_bend", String.format(Locale.ROOT, "%.1f", reqBend))
                     .copy().withStyle(ChatFormatting.AQUA));
             g.setComponentTooltipForNextFrame(font, tip, mouseX, mouseY);

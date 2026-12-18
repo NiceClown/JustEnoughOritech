@@ -228,18 +228,122 @@ class AcceleratorDesignerTest {
             }
         }
 
-        // Also verify Switch Ejector Plug-and-Play (Black Hole 15,000 + Nether Portal 5,000)
-        for (int spd : new int[]{ 5_000, 15_000 }) {
+        // Also verify Switch Ejector Plug-and-Play (Black Hole 15,001 + Custom Speed 5,000)
+        for (int spd : new int[]{ 5_000, 15_001 }) {
             var swRes = AcceleratorDesigner.design(
                     AcceleratorDesigner.Request.plugAndPlaySwitchEjector(
-                            spd == 15_000 ? AcceleratorDesigner.GoalMode.BLACK_HOLE : AcceleratorDesigner.GoalMode.NETHER_PORTAL,
+                            spd == 15_001 ? AcceleratorDesigner.GoalMode.BLACK_HOLE : AcceleratorDesigner.GoalMode.CUSTOM_SPEED,
                             spd, false),
                     AcceleratorConfig.DEFAULT);
             assertEquals(AcceleratorSimulation.Status.EJECTED_AT_TARGET, swRes.simulation().status());
+            assertTrue(swRes.simulation().peakSpeed() >= spd);
             assertTrue(swRes.layout().hasRedstone());
             long dustCount = swRes.layout().extraPlacements().stream()
                     .filter(p -> "minecraft:redstone_wire".equals(p.blockId())).count();
             assertEquals(AcceleratorConfig.guaranteedTriggerComparator(spd), dustCount);
+        }
+    }
+
+    @Test
+    void endAndNetherPortalsDefaultToTwoControllerHeadOnCollisionsWithStrictThresholds() {
+        // Default plan mapping: ONLY Black Hole uses Switch Ejector; Portals use 2-controller AUTO_DELAYED
+        assertEquals(AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
+                AcceleratorDesigner.Request.defaultPlan(AcceleratorDesigner.GoalMode.END_PORTAL));
+        assertEquals(AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
+                AcceleratorDesigner.Request.defaultPlan(AcceleratorDesigner.GoalMode.NETHER_PORTAL));
+        assertEquals(AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR,
+                AcceleratorDesigner.Request.defaultPlan(AcceleratorDesigner.GoalMode.BLACK_HOLE));
+        assertEquals(java.util.List.of("minecraft:ender_pearl"), AcceleratorDesigner.GoalMode.END_PORTAL.fixedInputAIds());
+        assertEquals(java.util.List.of("minecraft:fire_charge"), AcceleratorDesigner.GoalMode.NETHER_PORTAL.fixedInputAIds());
+
+        // Default Oritech End Portal (> 10,000 -> 10,001 J)
+        var defEnd = AcceleratorDesigner.design(
+                AcceleratorDesigner.Request.endPortalCollider(AcceleratorConfig.DEFAULT, true),
+                AcceleratorConfig.DEFAULT);
+        assertEquals(AcceleratorSimulation.Status.COLLIDED, defEnd.simulation().status());
+        assertTrue(defEnd.simulation().collisionEnergy() > 10_000,
+                "End Portal collision must strictly exceed 10,000 J, got " + defEnd.simulation().collisionEnergy());
+        assertEquals(2, defEnd.layout().count(AcceleratorParts.Kind.CONTROLLER));
+        assertEquals(0, defEnd.layout().count(AcceleratorParts.Kind.SWITCH_RING));
+
+        // FTB Evolution 2 End Portal (endPortalRequiredSpeed = 15000 -> 15,001 J, Lv.15 15-dust circuit!)
+        var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
+        var ftbEnd = AcceleratorDesigner.design(
+                AcceleratorDesigner.Request.endPortalCollider(ftb2Cfg, true), ftb2Cfg);
+        assertEquals(AcceleratorSimulation.Status.COLLIDED, ftbEnd.simulation().status());
+        assertTrue(ftbEnd.simulation().collisionEnergy() > 15_000,
+                "FTB Evolution 2 End Portal must strictly exceed 15,000 J, got " + ftbEnd.simulation().collisionEnergy());
+        assertEquals(2, ftbEnd.layout().count(AcceleratorParts.Kind.CONTROLLER));
+        long ftbDust = ftbEnd.layout().extraPlacements().stream()
+                .filter(p -> "minecraft:redstone_wire".equals(p.blockId())).count();
+        assertEquals(15, ftbDust, "FTB2 End Portal (15,001 J) must use exact 15-dust Lv.15 filter");
+        assertEquals(0, AcceleratorSimulation.extraRepeaterDelayGameTicks(ftbEnd.layout(), 15_001),
+                "15,001 J is already guaranteed by Lv.15 without post-15k extra delay repeaters");
+
+        // Nether Portal (> 5,000 -> 5,001 J)
+        var nether = AcceleratorDesigner.design(
+                AcceleratorDesigner.Request.netherPortalCollider(AcceleratorConfig.DEFAULT, true),
+                AcceleratorConfig.DEFAULT);
+        assertEquals(AcceleratorSimulation.Status.COLLIDED, nether.simulation().status());
+        assertTrue(nether.simulation().collisionEnergy() > 5_000,
+                "Nether Portal must strictly exceed 5,000 J, got " + nether.simulation().collisionEnergy());
+        assertEquals(2, nether.layout().count(AcceleratorParts.Kind.CONTROLLER));
+    }
+
+    @Test
+    void highEnergyCustomModpackRecipesAbove15kTriggerAtLv15AndUseCalibratedPostFilterRepeaters() {
+        for (int customEnergy : new int[]{ 20_000, 25_000, 50_000 }) {
+            var req = new AcceleratorDesigner.Request(
+                    AcceleratorDesigner.GoalMode.COLLISION_RECIPE, customEnergy,
+                    AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
+                    0, 0, 0, 96, AcceleratorDesigner.Priority.BALANCED, true, false, true);
+            var designed = AcceleratorDesigner.design(req, AcceleratorConfig.DEFAULT);
+            var layout = designed.layout();
+            assertEquals(AcceleratorSimulation.Status.COLLIDED, designed.simulation().status(),
+                    "Custom " + customEnergy + " J plug-and-play recipe must collide without derailing: " + designed.simulation().status());
+            assertTrue(designed.simulation().collisionEnergy() >= customEnergy,
+                    "Expected >= " + customEnergy + " J, got " + designed.simulation().collisionEnergy());
+
+            // Prove AcceleratorSimulation honestly triggers at Lv.15 (15,001 m/s): with only 12t delay, 25k/50k MUST collide short!
+            if (customEnergy >= 25_000) {
+                var underDelayed = AcceleratorSimulation.simulate(layout, AcceleratorConfig.DEFAULT,
+                        AcceleratorSimulation.SimParams.realisticRedstone(
+                                customEnergy, AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER,
+                                AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET, false, 16_000, 0,
+                                AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS));
+                assertEquals(AcceleratorSimulation.Status.COLLIDED, underDelayed.status());
+                assertTrue(underDelayed.collisionEnergy() < customEnergy,
+                        "Without post-Lv.15 delay repeaters, Lv.15 firing at 15,001 m/s must collide below " + customEnergy
+                                + " J (got " + underDelayed.collisionEnergy() + " J)");
+            }
+
+            // Verify zero redstone touches RING or MOTOR, and floor threshold filter has exact 15 chordless dust
+            int extraTicks = AcceleratorSimulation.extraRepeaterDelayGameTicks(layout, customEnergy);
+            if (customEnergy >= 25_000) {
+                assertTrue(extraTicks > 0, "Expected positive post-15k repeater delay for " + customEnergy + " J");
+            } else {
+                assertTrue(extraTicks >= 0);
+            }
+            var floorDust = new java.util.ArrayList<com.justenoughoritech.sim.ReactorLayout.Placement>();
+            for (var p : layout.extraPlacements()) {
+                if ("minecraft:redstone_wire".equals(p.blockId()) && p.y() == 0) {
+                    floorDust.add(p);
+                }
+                if ("minecraft:redstone_wire".equals(p.blockId()) || "minecraft:repeater".equals(p.blockId())) {
+                    int[][] dirs = { {1,0}, {-1,0}, {0,1}, {0,-1} };
+                    for (int[] d : dirs) {
+                        var adj = layout.get(p.x() + d[0], p.z() + d[1]);
+                        assertNotEquals(AcceleratorParts.Kind.RING, adj,
+                                "Post-15k redstone at (" + p.x() + "," + p.z() + ") must never touch RING");
+                        assertNotEquals(AcceleratorParts.Kind.MOTOR, adj,
+                                "Post-15k redstone at (" + p.x() + "," + p.z() + ") must never touch MOTOR");
+                    }
+                }
+            }
+            if (layout.extraPlacements().stream().filter(p -> "minecraft:repeater".equals(p.blockId())).count() > 1) {
+                assertEquals(15, floorDust.size(),
+                        "Multi-repeater post-15k circuit must have exact 15 floor dust in threshold filter before Repeater #1");
+            }
         }
     }
 }

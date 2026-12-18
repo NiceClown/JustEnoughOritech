@@ -40,6 +40,7 @@ public final class AcceleratorRedstoneGuide {
             int lecternPageOf15,
             boolean canUseRedstoneBlockDirect,
             boolean needsPostMaxDelay,
+            int recommendedExtraRepeaters,
             long totalRf,
             double avgRfPerTick,
             long peakSingleMotorRf,
@@ -48,6 +49,39 @@ public final class AcceleratorRedstoneGuide {
             boolean needsContinuousMotorPower,
             boolean singleTickMotorOverload
     ) {
+        /** Backward-compatible 24-arg constructor without recommendedExtraRepeaters. */
+        public Guide(
+                AcceleratorSimulation.InjectionMode effectiveMode,
+                int targetSpeed,
+                boolean isEnergyRecipe,
+                ControllerPoint controller1,
+                ControllerPoint controller2,
+                BlockPos sensorCell,
+                BlockPos switchRingCell,
+                int motorCount,
+                int collectorCount,
+                int triggerComparatorLevel,
+                int triggerMinSpeed,
+                int directComparatorLevel,
+                int dustCountBeforeRepeater,
+                int subtractSideSignal,
+                int lecternPageOf15,
+                boolean canUseRedstoneBlockDirect,
+                boolean needsPostMaxDelay,
+                long totalRf,
+                double avgRfPerTick,
+                long peakSingleMotorRf,
+                long peakMotorRfPerTick,
+                long motorBufferCapacity,
+                boolean needsContinuousMotorPower,
+                boolean singleTickMotorOverload
+        ) {
+            this(effectiveMode, targetSpeed, isEnergyRecipe, controller1, controller2, sensorCell, switchRingCell,
+                    motorCount, collectorCount, triggerComparatorLevel, triggerMinSpeed, directComparatorLevel,
+                    dustCountBeforeRepeater, subtractSideSignal, lecternPageOf15, canUseRedstoneBlockDirect,
+                    needsPostMaxDelay, needsPostMaxDelay ? 1 : 0, totalRf, avgRfPerTick, peakSingleMotorRf,
+                    peakMotorRfPerTick, motorBufferCapacity, needsContinuousMotorPower, singleTickMotorOverload);
+        }
         public boolean hasController1() { return controller1 != null; }
         public boolean hasController2() { return controller2 != null; }
         public boolean hasSensor() { return sensorCell != null; }
@@ -153,7 +187,13 @@ public final class AcceleratorRedstoneGuide {
         int subtractSide = Math.max(0, triggerLvl - 1);
         int lecternPage = Math.clamp(triggerLvl, 1, 15);
         boolean redstoneBlockDirect = triggerLvl == 15;
-        boolean postMaxDelay = target > 15_000;
+        boolean postMaxDelay = target > AcceleratorConfig.minSpeedForComparator(15);
+        int extraTicks = postMaxDelay
+                ? AcceleratorSimulation.estimatePost15kExtraGameTicks(layout, cfg, target)
+                : 0;
+        int recommendedExtraRepeaters = postMaxDelay
+                ? Math.max(1, (extraTicks + 7) / 8)
+                : 0;
 
         long totalRf = sim != null ? sim.totalMotorRf() : 0L;
         double avgRf = sim != null ? sim.averageRfPerTick() : 0.0;
@@ -169,7 +209,7 @@ public final class AcceleratorRedstoneGuide {
                 motors, collectors,
                 triggerLvl, triggerMinSpeed, directLvl,
                 dustCount, subtractSide, lecternPage,
-                redstoneBlockDirect, postMaxDelay,
+                redstoneBlockDirect, postMaxDelay, recommendedExtraRepeaters,
                 totalRf, avgRf, peakSingle, peakPerTick, cap,
                 needsContinuous, singleTickOverload
         );

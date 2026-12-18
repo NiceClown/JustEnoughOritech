@@ -75,12 +75,12 @@ public final class AcceleratorSimulation {
         }
 
         public SimParams {
-            targetSpeed = Math.clamp(targetSpeed, 1, 100_000);
+            targetSpeed = Math.clamp(targetSpeed, 1, AcceleratorConfig.MAX_DESIGN_TARGET);
             injectionMode = injectionMode == null ? InjectionMode.DELAYED_COLLIDER : injectionMode;
             switchOverride = switchOverride == null ? SwitchOverride.AUTO_AT_TARGET : switchOverride;
             maxTicks = Math.clamp(maxTicks, 1, 40_000);
             maxLaps = Math.max(0, maxLaps);
-            redstoneDelayTicks = Math.clamp(redstoneDelayTicks, 0, 400);
+            redstoneDelayTicks = Math.clamp(redstoneDelayTicks, 0, 1200);
         }
 
         public static SimParams forTarget(int targetSpeed, InjectionMode mode) {
@@ -315,7 +315,7 @@ public final class AcceleratorSimulation {
                 || (mode == InjectionMode.SINGLE_BEAM_SWITCH && p.switchOverride() == SwitchOverride.AUTO_AT_TARGET));
         long baseThreshold = mode == InjectionMode.SINGLE_BEAM_SWITCH ? p.targetSpeed() : delayThreshold;
         long effectiveTriggerSpeed = p.quantizeToComparator()
-                ? Math.max(baseThreshold, AcceleratorConfig.minSpeedForComparator(targetComp))
+                ? AcceleratorConfig.minSpeedForComparator(targetComp)
                 : baseThreshold;
         int triggerTick = -1;
         int maxLaps = p.maxLaps();
@@ -687,6 +687,105 @@ public final class AcceleratorSimulation {
             return new int[]{ -fx, -fz };
         }
         return new int[]{ arrDx, arrDz };
+    }
+
+    /**
+     * Exact extra game ticks contributed by embedded Plug-and-Play repeaters beyond the single baseline
+     * 1-redstone-tick (2 game-tick) threshold repeater included in {@link #DEFAULT_REDSTONE_DELAY_TICKS}.
+     * Active only for targets above the Level-15 sensor ceiling ({@code > 15,001}).
+     */
+    public static int extraRepeaterDelayGameTicks(AcceleratorLayout layout, int targetSpeed) {
+        if (layout == null || !layout.hasRedstone() || targetSpeed <= AcceleratorConfig.minSpeedForComparator(15)) {
+            return 0;
+        }
+        int totalRepeaterGameTicks = 0;
+        for (var p : layout.extraPlacements()) {
+            if ("minecraft:repeater".equals(p.blockId())) {
+                int delay = 1;
+                String raw = p.properties().get("delay");
+                if (raw != null) {
+                    try {
+                        delay = Math.clamp(Integer.parseInt(raw), 1, 4);
+                    } catch (NumberFormatException ignored) {}
+                }
+                totalRepeaterGameTicks += delay * 2;
+            }
+        }
+        return Math.max(0, totalRepeaterGameTicks - 2);
+    }
+
+    /**
+     * Analytical post-Level-15 extra redstone delay (even game ticks) needed for a beam triggering at
+     * {@code 15,001 m/s} (Comparator Lv.15 ceiling) to finish accelerating up to {@code targetSpeed}.
+     */
+    public static int estimatePost15kExtraGameTicks(AcceleratorLayout layout, AcceleratorConfig config, int targetSpeed) {
+        int lv15Min = AcceleratorConfig.minSpeedForComparator(15);
+        if (layout == null || targetSpeed <= lv15Min) return 0;
+        int motors = layout.count(AcceleratorParts.Kind.MOTOR);
+        if (motors <= 0) return 0;
+        AcceleratorConfig cfg = config == null ? AcceleratorConfig.DEFAULT : config;
+        double perim = estimateLoopPerimeter(layout, cfg);
+        double goalVel = targetSpeed * 1.04;
+        int totalNeeded = (int) Math.ceil((perim / (TICK_DELTA_TIME * motors)) * Math.log(goalVel / (double) lv15Min));
+        int rawExtra = Math.max(0, totalNeeded - DEFAULT_REDSTONE_DELAY_TICKS);
+        int evenExtra = ((rawExtra + 1) / 2) * 2;
+        return Math.clamp(evenExtra, 0, 1000);
+    }
+
+    static double estimateLoopPerimeter(AcceleratorLayout layout, AcceleratorConfig cfg) {
+        int w = layout.width(), l = layout.length();
+        var gates = new HashMap<Long, GateInfo>();
+        ControllerInfo firstCtrl = null;
+        var solved = layout.solvedPropertiesMap(cfg.maxGateDist());
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        for (int z = 0; z < l; z++) {
+            for (int x = 0; x < w; x++) {
+                AcceleratorParts.Kind k = layout.get(x, z);
+                if (k == AcceleratorParts.Kind.EMPTY) continue;
+                Map<String, String> props = solved.getOrDefault(AcceleratorLayout.pack(x, z), Map.of());
+                if (k.isTrackGate()) {
+                    gates.put(AcceleratorLayout.pack(x, z), new GateInfo(x, z, k, props));
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (z < minZ) minZ = z;
+                    if (z > maxZ) maxZ = z;
+                } else if (k == AcceleratorParts.Kind.CONTROLLER && firstCtrl == null) {
+                    Direction f = AcceleratorOrientationSolver.parseDirection(props.get("facing"), Direction.NORTH);
+                    firstCtrl = new ControllerInfo(0, x, z, f);
+                }
+            }
+        }
+        if (firstCtrl != null) {
+            GateInfo entry = gates.get(AcceleratorLayout.pack(firstCtrl.entryX, firstCtrl.entryZ));
+            if (entry != null && entry.kind.isRing()) {
+                float scanMax = Math.max(2.0f, (float) cfg.maxGateDist());
+                int curX = firstCtrl.entryX, curZ = firstCtrl.entryZ;
+                int dirX = firstCtrl.launchDx, dirZ = firstCtrl.launchDz;
+                double total = 0.0;
+                for (int step = 0; step < 512; step++) {
+                    int[] next = findNextGate(gates, w, l, curX, curZ, dirX, dirZ, scanMax);
+                    if (next == null) break;
+                    total += Math.hypot(next[0] - curX, next[1] - curZ);
+                    int arrDx = Integer.compare(next[0], curX);
+                    int arrDz = Integer.compare(next[1], curZ);
+                    curX = next[0];
+                    curZ = next[1];
+                    if (curX == firstCtrl.entryX && curZ == firstCtrl.entryZ && step >= 2) {
+                        return Math.max(8.0, total);
+                    }
+                    GateInfo g = gates.get(AcceleratorLayout.pack(curX, curZ));
+                    if (g == null) break;
+                    int[] exit = exitDirection(g, arrDx, arrDz, false);
+                    dirX = exit[0];
+                    dirZ = exit[1];
+                }
+            }
+        }
+        if (minX <= maxX && minZ <= maxZ) {
+            return Math.max(16.0, 2.0 * ((maxX - minX) + (maxZ - minZ)));
+        }
+        return 32.0;
     }
 
     private static int[] findNextGate(Map<Long, GateInfo> gates, int width, int length,

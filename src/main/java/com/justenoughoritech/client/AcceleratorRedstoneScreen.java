@@ -92,7 +92,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
                 WB.simulation,
                 WB.injectionMode,
                 WB.effectiveTargetSpeed(),
-                WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE,
+                WB.goalMode.isCollisionGoal(),
                 ClientRuntimeConfig.acceleratorConfig());
     }
 
@@ -587,13 +587,29 @@ public final class AcceleratorRedstoneScreen extends Screen {
 
         ReactorConfigPayload.CollisionRecipe recipe = WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE
                 ? WB.selectedRecipe() : null;
-        ItemStack iconA = firstValidIcon(recipe != null ? recipe.inputAIds() : List.of());
-        ItemStack iconB = firstValidIcon(recipe != null ? recipe.inputBIds() : List.of());
-        ItemStack iconOut = validIcon(recipe != null ? recipe.outputId() : null);
+        ItemStack iconA;
+        ItemStack iconB;
+        ItemStack iconOut;
+        String nameOut;
+        if (WB.goalMode == AcceleratorDesigner.GoalMode.END_PORTAL) {
+            iconA = new ItemStack(Items.ENDER_PEARL);
+            iconB = new ItemStack(Items.ENDER_PEARL);
+            iconOut = new ItemStack(Items.END_PORTAL_FRAME);
+            nameOut = tr("accel.goal.end_portal").getString();
+        } else if (WB.goalMode == AcceleratorDesigner.GoalMode.NETHER_PORTAL) {
+            iconA = new ItemStack(Items.FIRE_CHARGE);
+            iconB = new ItemStack(Items.FIRE_CHARGE);
+            iconOut = new ItemStack(Items.OBSIDIAN);
+            nameOut = tr("accel.goal.nether_portal").getString();
+        } else {
+            iconA = firstValidIcon(recipe != null ? recipe.inputAIds() : List.of());
+            iconB = firstValidIcon(recipe != null ? recipe.inputBIds() : List.of());
+            iconOut = validIcon(recipe != null ? recipe.outputId() : null);
+            nameOut = !iconOut.isEmpty() ? iconOut.getHoverName().getString() : tr("accel.rs.item_out_fallback").getString();
+        }
 
         String nameA = !iconA.isEmpty() ? iconA.getHoverName().getString() : tr("accel.rs.item_a_fallback").getString();
         String nameB = !iconB.isEmpty() ? iconB.getHoverName().getString() : tr("accel.rs.item_b_fallback").getString();
-        String nameOut = !iconOut.isEmpty() ? iconOut.getHoverName().getString() : tr("accel.rs.item_out_fallback").getString();
 
         ItemStack iconCtrl = validIcon(AcceleratorParts.CONTROLLER_BLOCK);
         ItemStack iconSensor = validIcon(AcceleratorParts.SENSOR_BLOCK);
@@ -650,6 +666,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
                     tr("accel.rs.card_c2_title", c2),
                     List.of(new CardParagraph(tr("accel.rs.card_c2_body", nameB), 0xFFDCE2EC))));
             cards.add(buildDelayAndRoutingCard(true, iconRepeater, iconDust, iconRing));
+            boolean itemOutput = WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
             cards.add(buildFinishCard(true, nameOut, iconHopper, iconOut, iconMotor));
 
             // Compact 6-row single-glance cheat sheet
@@ -661,7 +678,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
                     guide.hasSensor() ? OritechTheme.CYAN_BRIGHT : OritechTheme.STATUS_ALERT));
             compact.add(buildCompactFilterRow(iconDust, iconRsBlock, iconLectern, iconRepeater));
             compact.add(new CompactRow(iconDropper, tr("accel.rs.compact_c2", c2, nameB), OritechTheme.STATUS_OK));
-            compact.add(buildCompactPowerRow(true, iconHopper, iconMotor));
+            compact.add(buildCompactPowerRow(itemOutput, iconHopper, iconMotor));
             compact.add(new CompactRow(iconRepeater, tr("accel.rs.compact_delay_warn"), OritechTheme.STATUS_WARN));
         } else if (guide.effectiveMode() == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH) {
             ItemStack goalIcon = switch (WB.goalMode) {
@@ -684,11 +701,16 @@ public final class AcceleratorRedstoneScreen extends Screen {
                     List.of(new CardParagraph(tr("accel.rs.card_c1_switch_body"), 0xFFDCE2EC))));
             cards.add(buildSensorCard(sCoord, iconSensor, iconComparator));
             cards.add(buildFilterCard(iconComparator, iconDust, iconRepeater, iconRsBlock, iconLectern, iconBook));
+            var swParagraphs = new ArrayList<CardParagraph>(2);
+            swParagraphs.add(new CardParagraph(tr("accel.rs.card_sw_body"), 0xFFDCE2EC));
+            if (WB.goalMode == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+                swParagraphs.add(new CardParagraph(tr("accel.rs.card_sw_black_hole"), OritechTheme.STATUS_WARN));
+            }
             cards.add(new GuideCard(
                     0xFFE83A6F,
                     iconList(iconRepeater, iconRing),
                     tr("accel.rs.card_sw_title", swCoord),
-                    List.of(new CardParagraph(tr("accel.rs.card_sw_body"), 0xFFDCE2EC))));
+                    swParagraphs));
             cards.add(buildDelayAndRoutingCard(false, iconRepeater, iconDust, iconRing));
             cards.add(buildFinishCard(false, nameOut, iconHopper, iconOut, iconMotor));
 
@@ -716,12 +738,13 @@ public final class AcceleratorRedstoneScreen extends Screen {
                     iconList(iconRepeater),
                     tr("accel.rs.card_simul_2_title"),
                     List.of(new CardParagraph(tr("accel.rs.card_simul_2_body"), 0xFFF5DFB0))));
+            boolean itemOutput = WB.goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
             cards.add(buildFinishCard(true, nameOut, iconHopper, iconOut, iconMotor));
 
             compact.add(new CompactRow(iconDropper, tr("accel.rs.compact_simul_1", c1, nameA, c2, nameB), OritechTheme.TEXT_LIGHT));
             compact.add(new CompactRow(iconRepeater, tr("accel.rs.compact_simul_2"), OritechTheme.CYAN_BRIGHT));
             compact.add(new CompactRow(iconComparator, tr("accel.rs.compact_simul_tip"), OritechTheme.STATUS_WARN));
-            compact.add(buildCompactPowerRow(true, iconHopper, iconMotor));
+            compact.add(buildCompactPowerRow(itemOutput, iconHopper, iconMotor));
         } else {
             cards.add(new GuideCard(
                     OritechTheme.CYAN_BRIGHT,
@@ -847,7 +870,9 @@ public final class AcceleratorRedstoneScreen extends Screen {
         }
 
         if (guide.needsPostMaxDelay()) {
-            lines.add(new CardParagraph(tr("accel.rs.card_filter_over15k"), OritechTheme.STATUS_WARN));
+            lines.add(new CardParagraph(
+                    tr("accel.rs.card_filter_over15k", Math.max(1, guide.recommendedExtraRepeaters())),
+                    OritechTheme.STATUS_WARN));
         }
 
         return new GuideCard(
@@ -875,8 +900,16 @@ public final class AcceleratorRedstoneScreen extends Screen {
     private GuideCard buildFinishCard(boolean includeOutput, String nameOut,
                                       ItemStack iconHopper, ItemStack iconOut, ItemStack iconMotor) {
         var lines = new ArrayList<CardParagraph>(2);
+        boolean portalGoal = WB.goalMode == AcceleratorDesigner.GoalMode.END_PORTAL
+                || WB.goalMode == AcceleratorDesigner.GoalMode.NETHER_PORTAL;
         if (includeOutput) {
-            lines.add(new CardParagraph(tr("accel.rs.card_finish_output", nameOut), 0xFFDCE2EC));
+            if (WB.goalMode == AcceleratorDesigner.GoalMode.END_PORTAL) {
+                lines.add(new CardParagraph(tr("accel.rs.card_finish_end_portal"), OritechTheme.STATUS_WARN));
+            } else if (WB.goalMode == AcceleratorDesigner.GoalMode.NETHER_PORTAL) {
+                lines.add(new CardParagraph(tr("accel.rs.card_finish_nether_portal"), OritechTheme.STATUS_WARN));
+            } else {
+                lines.add(new CardParagraph(tr("accel.rs.card_finish_output", nameOut), 0xFFDCE2EC));
+            }
         }
         if (guide.singleTickMotorOverload()) {
             lines.add(new CardParagraph(
@@ -896,7 +929,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
                     0xFFDCE2EC));
         }
         List<ItemStack> icons = includeOutput
-                ? iconList(iconHopper, iconOut, iconMotor)
+                ? (portalGoal ? iconList(iconOut, iconMotor) : iconList(iconHopper, iconOut, iconMotor))
                 : iconList(iconMotor);
         Component title = includeOutput
                 ? tr("accel.rs.card_finish_title")

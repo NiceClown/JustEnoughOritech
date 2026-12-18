@@ -1,5 +1,6 @@
 package com.justenoughoritech.client;
 
+import com.google.gson.JsonParser;
 import com.justenoughoritech.accel.AcceleratorConfig;
 import com.justenoughoritech.accel.AcceleratorDesigner;
 import com.justenoughoritech.accel.AcceleratorLayout;
@@ -13,8 +14,11 @@ import org.joml.Quaternionf;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -289,13 +293,56 @@ class AcceleratorRedstoneAndCameraTest {
             assertEquals("41", draftStar.maxFootprintDraft(), "Previous footprint preference should still be preserved");
             assertEquals(AcceleratorDesigner.Priority.COMPACT, draftStar.priority());
 
-            // Switching to Black Hole on main screen must sync GoalMode, speed, and Switch Ejector plan
+            // Switching to Black Hole on main screen must sync GoalMode, strict > speed (+1), and Switch Ejector plan
             wb.applyTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
-                    AcceleratorDesigner.GoalMode.BLACK_HOLE, AcceleratorConfig.DEFAULT.blackHoleSpeed()));
+                    AcceleratorDesigner.GoalMode.BLACK_HOLE, AcceleratorConfig.DEFAULT.requiredBlackHoleSpeed()));
             var draftBh = AcceleratorAutoDesignScreen.resolveInitialDraft(wb);
             assertEquals(AcceleratorDesigner.GoalMode.BLACK_HOLE, draftBh.goalMode());
-            assertEquals(AcceleratorConfig.DEFAULT.blackHoleSpeed(), draftBh.targetSpeed());
+            assertEquals(AcceleratorConfig.DEFAULT.requiredBlackHoleSpeed(), draftBh.targetSpeed());
+            assertEquals(15_001, draftBh.targetSpeed());
             assertEquals(AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR, draftBh.injectionPlan());
+
+            // End Portal & Nether Portal are 2-controller head-on collisions (AUTO_DELAYED, strict > threshold + 1)
+            wb.applyTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.END_PORTAL, AcceleratorConfig.DEFAULT.requiredEndPortalEnergy()));
+            var draftEnd = AcceleratorAutoDesignScreen.resolveInitialDraft(wb);
+            assertEquals(AcceleratorDesigner.GoalMode.END_PORTAL, draftEnd.goalMode());
+            assertEquals(10_001, draftEnd.targetSpeed());
+            assertEquals(AcceleratorDesigner.InjectionPlan.AUTO_DELAYED, draftEnd.injectionPlan());
+
+            wb.applyTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.NETHER_PORTAL, AcceleratorConfig.DEFAULT.requiredNetherPortalEnergy()));
+            var draftNether = AcceleratorAutoDesignScreen.resolveInitialDraft(wb);
+            assertEquals(AcceleratorDesigner.GoalMode.NETHER_PORTAL, draftNether.goalMode());
+            assertEquals(5_001, draftNether.targetSpeed());
+            assertEquals(AcceleratorDesigner.InjectionPlan.AUTO_DELAYED, draftNether.injectionPlan());
+
+            // FTB Evolution 2 config override (endPortalRequiredSpeed = 15000 -> 15001 J)
+            var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
+            var ftb2Payload = new ReactorConfigPayload(
+                    "2.0.0-exp17", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
+                    true, 0, List.of(), List.of(), "",
+                    true, true, "", ftb2Cfg,
+                    List.of(starterRecipe, netherStarRecipe));
+            ClientRuntimeConfig.accept(ftb2Payload);
+            wb.applyTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.END_PORTAL, ftb2Cfg.requiredEndPortalEnergy()));
+            var draftFtbEnd = AcceleratorAutoDesignScreen.resolveInitialDraft(wb);
+            assertEquals(15_001, draftFtbEnd.targetSpeed(), "FTB Evolution 2 End Portal requires > 15,000 J (15,001 J)");
+            assertEquals(AcceleratorDesigner.InjectionPlan.AUTO_DELAYED, draftFtbEnd.injectionPlan());
+
+            // Live /reload preserves active custom recipeId even when energy & sort index change
+            var customBefore = new ReactorConfigPayload.CollisionRecipe(
+                    "bhc:blue_heart_oritech", List.of("bhc:yellow_heart_melted"), List.of("bhc:green_heart_melted"),
+                    "bhc:blue_heart", 1, 10_000);
+            var customAfter = new ReactorConfigPayload.CollisionRecipe(
+                    "bhc:blue_heart_oritech", List.of("bhc:yellow_heart_melted"), List.of("bhc:green_heart_melted"),
+                    "bhc:blue_heart", 1, 25_000);
+            wb.selectedRecipeId = customBefore.recipeId();
+            wb.selectedRecipeIndex = 1;
+            wb.syncSelectedRecipeAfterReload(List.of(starterRecipe, netherStarRecipe, customAfter));
+            assertEquals(2, wb.selectedRecipeIndex, "Reload should relocate custom recipe by recipeId after sort reorder");
+            assertEquals("bhc:blue_heart_oritech", wb.selectedRecipeId);
 
             // Switching to Custom Speed + Simultaneous mode must also sync cleanly
             wb.applyTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
@@ -408,27 +455,299 @@ class AcceleratorRedstoneAndCameraTest {
     }
 
     @Test
-    void clientPreferencesPersistLastSelectedRedstoneModesAcrossReload(@TempDir Path tempDir) {
+    void clientPreferencesPersistLastSelectedRedstoneModesAcrossReload(@TempDir Path tempDir) throws Exception {
         Path prefsFile = tempDir.resolve("client_prefs.json");
         var first = new ClientPreferences(prefsFile);
+        assertEquals(AcceleratorSimulatorWidget.UiMode.SIMPLE, first.acceleratorUiMode(),
+                "Fresh preferences must default to Simple Plug & Play Mode");
+        assertTrue(first.autoDesignRedstone(),
+                "Fresh preferences must default Plug & Play Auto-Redstone to ON");
         assertEquals(AcceleratorRedstoneScreen.ViewMode.DETAILED, first.redstoneViewMode());
         assertEquals(AcceleratorRedstoneScreen.CalibrationMethod.SIMPLE_DUST, first.redstoneFilterMethod());
 
         first.setRedstoneViewMode(AcceleratorRedstoneScreen.ViewMode.COMPACT);
         first.setRedstoneFilterMethod(AcceleratorRedstoneScreen.CalibrationMethod.COMPACT);
+        first.setAcceleratorUiMode(AcceleratorSimulatorWidget.UiMode.ADVANCED);
+        first.setAutoDesignRedstone(false);
 
-        // Fresh instance reading the same file must restore both choices as default
+        // Fresh instance reading the same file must restore all choices
         var reloaded = new ClientPreferences(prefsFile);
+        assertEquals(AcceleratorSimulatorWidget.UiMode.ADVANCED, reloaded.acceleratorUiMode());
+        assertFalse(reloaded.autoDesignRedstone(), "autoDesignRedstone=false must persist across reloads");
         assertEquals(AcceleratorRedstoneScreen.ViewMode.COMPACT, reloaded.redstoneViewMode());
         assertEquals(AcceleratorRedstoneScreen.CalibrationMethod.COMPACT, reloaded.redstoneFilterMethod());
 
-        // Switching back to Detailed also persists cleanly
+        // Switching back to Simple / Detailed / Auto-Redstone ON also persists cleanly
+        reloaded.setAcceleratorUiMode(AcceleratorSimulatorWidget.UiMode.SIMPLE);
         reloaded.setRedstoneViewMode(AcceleratorRedstoneScreen.ViewMode.DETAILED);
         reloaded.setAutoDesignRedstone(true);
         var third = new ClientPreferences(prefsFile);
+        assertEquals(AcceleratorSimulatorWidget.UiMode.SIMPLE, third.acceleratorUiMode());
         assertEquals(AcceleratorRedstoneScreen.ViewMode.DETAILED, third.redstoneViewMode());
         assertEquals(AcceleratorRedstoneScreen.CalibrationMethod.COMPACT, third.redstoneFilterMethod());
-        assertTrue(third.autoDesignRedstone(), "autoDesignRedstone toggle must persist across reloads");
+        assertTrue(third.autoDesignRedstone(), "autoDesignRedstone=true must persist across reloads");
+
+        // Legacy v1.1.0 client_prefs.json (no acceleratorUiMode key) upgrades cleanly to SIMPLE + autoDesignRedstone=true
+        Path legacyFile = tempDir.resolve("legacy_prefs.json");
+        java.nio.file.Files.writeString(legacyFile,
+                "{\"redstoneViewMode\":\"COMPACT\",\"redstoneFilterMethod\":\"COMPACT\",\"autoDesignRedstone\":false}");
+        var upgraded = new ClientPreferences(legacyFile);
+        assertEquals(AcceleratorSimulatorWidget.UiMode.SIMPLE, upgraded.acceleratorUiMode());
+        assertTrue(upgraded.autoDesignRedstone(), "Legacy v1.1.0 prefs must upgrade to default Plug & Play Auto-Redstone ON");
+        assertEquals(AcceleratorRedstoneScreen.ViewMode.COMPACT, upgraded.redstoneViewMode());
+        assertEquals(AcceleratorRedstoneScreen.CalibrationMethod.COMPACT, upgraded.redstoneFilterMethod());
+    }
+
+    @Test
+    void simpleModeAutoBuildsPlugAndPlayLayoutsAndTogglesRedstoneCleanly() {
+        var wb = AcceleratorWorkbench.INSTANCE;
+        var origGoal = wb.goalMode;
+        int origIdx = wb.selectedRecipeIndex;
+        int origCustom = wb.customTargetSpeed;
+        var origInject = wb.injectionMode;
+        var origReq = wb.lastRequest;
+        var origLayout = wb.layout.copy();
+        boolean origPrefRs = ClientPreferences.INSTANCE.autoDesignRedstone();
+        try {
+            var starterRecipe = new ReactorConfigPayload.CollisionRecipe(
+                    "oritech:particle/fluxite", List.of("minecraft:amethyst_shard"), List.of("minecraft:redstone"),
+                    "oritech:fluxite", 1, 500);
+            var netherStarRecipe = new ReactorConfigPayload.CollisionRecipe(
+                    "oritech:particle/nether_star", List.of("oritech:heisenberg_compensator"), List.of("oritech:overcharged_crystal"),
+                    "minecraft:nether_star", 1, 15_000);
+            var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
+            var payload = new ReactorConfigPayload(
+                    "2.0.0-exp17", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
+                    true, 0, List.of(), List.of(), "",
+                    true, true, "", ftb2Cfg,
+                    List.of(starterRecipe, netherStarRecipe));
+            ClientRuntimeConfig.accept(payload);
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(true);
+
+            // 1. Selecting Nether Star (15,000 J) in Simple Mode auto-builds verified Plug-and-Play Delayed Collider
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice(1, netherStarRecipe));
+            assertNotNull(wb.simulation);
+            assertTrue(wb.simulation.isSuccess(15_000), "Simple Mode Nether Star build must pass simulation");
+            assertEquals(AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER, wb.injectionMode);
+            assertTrue(wb.layout.hasRedstone(), "Plug-and-Play Auto-Redstone must be embedded by default");
+            assertTrue(wb.isSimpleAutoRedstoneActive());
+
+            // 2. Selecting FTB2 End Portal (15,001 J) auto-builds verified 2-controller Plug-and-Play collider
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.END_PORTAL, ftb2Cfg.requiredEndPortalEnergy()));
+            assertNotNull(wb.simulation);
+            assertTrue(wb.simulation.isSuccess(15_001), "Simple Mode End Portal build must exceed 15,000 J");
+            assertEquals(AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER, wb.injectionMode);
+            assertTrue(wb.layout.hasRedstone());
+
+            // 3. Selecting Black Hole (15,001 m/s) auto-builds verified Switch-Ring Ejector with Auto-Redstone
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.BLACK_HOLE, ftb2Cfg.requiredBlackHoleSpeed()));
+            assertNotNull(wb.simulation);
+            assertTrue(wb.simulation.isSuccess(15_001), "Simple Mode Black Hole build must exceed 15,000 m/s");
+            assertEquals(AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH, wb.injectionMode);
+            assertTrue(wb.layout.hasRedstone());
+
+            // 4. Toggling Auto-Redstone OFF in Simple Mode rebuilds clean bare layout without vanilla redstone
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice(0, starterRecipe));
+            assertTrue(wb.isSimpleAutoRedstoneActive());
+            wb.toggleSimpleAutoRedstone();
+            assertFalse(wb.isSimpleAutoRedstoneActive());
+            assertFalse(wb.layout.hasRedstone(), "Toggling Auto-Redstone OFF must rebuild without vanilla redstone");
+            assertNotNull(wb.simulation);
+            assertTrue(wb.simulation.isSuccess(500), "Bare 500 J layout must still pass simulation");
+
+            // 5. Toggling Auto-Redstone back ON restores embedded vanilla redstone
+            wb.toggleSimpleAutoRedstone();
+            assertTrue(wb.isSimpleAutoRedstoneActive());
+            assertTrue(wb.layout.hasRedstone());
+            assertTrue(wb.simulation.isSuccess(500));
+        } finally {
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(origPrefRs);
+            ClientRuntimeConfig.reset();
+            wb.goalMode = origGoal;
+            wb.selectedRecipeIndex = origIdx;
+            wb.customTargetSpeed = origCustom;
+            wb.injectionMode = origInject;
+            wb.lastRequest = origReq;
+            wb.layout.replaceWith(origLayout);
+        }
+    }
+
+    @Test
+    void simpleRequestUsesSwitchEjectorForCustomSpeedAndRespectsSimplePriority() {
+        var wb = AcceleratorWorkbench.INSTANCE;
+        var origGoal = wb.goalMode;
+        int origCustom = wb.customTargetSpeed;
+        var origPriority = wb.simplePriority;
+        var origInject = wb.injectionMode;
+        var origReq = wb.lastRequest;
+        var origLayout = wb.layout.copy();
+        boolean origPrefRs = ClientPreferences.INSTANCE.autoDesignRedstone();
+        try {
+            var payload = new ReactorConfigPayload(
+                    "2.0.0-exp17", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
+                    true, 100, List.of(), List.of(), "",
+                    true, true, "", AcceleratorConfig.DEFAULT, List.of());
+            ClientRuntimeConfig.accept(payload);
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(true);
+
+            wb.goalMode = AcceleratorDesigner.GoalMode.CUSTOM_SPEED;
+            wb.customTargetSpeed = 1_500;
+            for (var priority : AcceleratorDesigner.Priority.values()) {
+                wb.simplePriority = priority;
+                var req = wb.buildSimpleRequest(true);
+                assertEquals(AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR, req.injectionPlan(),
+                        "CUSTOM_SPEED in Simple Mode must use SWITCH_EJECTOR");
+                assertEquals(priority, req.priority(), "Simple request must respect wb.simplePriority");
+            }
+
+            wb.simplePriority = AcceleratorDesigner.Priority.BALANCED;
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.CUSTOM_SPEED, 1_500));
+            assertNotNull(wb.simulation);
+            assertEquals(AcceleratorSimulation.Status.EJECTED_AT_TARGET, wb.simulation.status());
+            assertTrue(wb.simulation.isSuccess(1_500), "Simple Mode CUSTOM_SPEED build must pass with EJECTED_AT_TARGET");
+        } finally {
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(origPrefRs);
+            ClientRuntimeConfig.reset();
+            wb.goalMode = origGoal;
+            wb.customTargetSpeed = origCustom;
+            wb.simplePriority = origPriority;
+            wb.injectionMode = origInject;
+            wb.lastRequest = origReq;
+            wb.layout.replaceWith(origLayout);
+        }
+    }
+
+    @Test
+    void acceleratorTourBuildsAccurateStepsAndCameraFlightsAcrossAllGoalModes() {
+        var wb = AcceleratorWorkbench.INSTANCE;
+        var origGoal = wb.goalMode;
+        int origIdx = wb.selectedRecipeIndex;
+        int origCustom = wb.customTargetSpeed;
+        var origPriority = wb.simplePriority;
+        var origInject = wb.injectionMode;
+        var origReq = wb.lastRequest;
+        var origLayout = wb.layout.copy();
+        boolean origPrefRs = ClientPreferences.INSTANCE.autoDesignRedstone();
+        try {
+            // Use 2-entry tag lists so headless unit tests do not require Minecraft item registry bootstrap.
+            var coalRecipe = new ReactorConfigPayload.CollisionRecipe(
+                    "oritech:particle/diamond",
+                    List.of("minecraft:coal", "minecraft:charcoal"),
+                    List.of("minecraft:coal", "minecraft:charcoal"),
+                    "minecraft:diamond", 1, 500);
+            var payload = new ReactorConfigPayload(
+                    "2.0.0-exp17", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
+                    true, 100, List.of(), List.of(), "",
+                    true, true, "", AcceleratorConfig.DEFAULT, List.of(coalRecipe));
+            ClientRuntimeConfig.accept(payload);
+            wb.simplePriority = AcceleratorDesigner.Priority.BALANCED;
+
+            var tour = new AcceleratorTour();
+            int maxDist = AcceleratorConfig.DEFAULT.maxGateDist();
+
+            // 1. Plug-and-Play Collision Recipe: C1, C2, S, X available; 5 steps; camera steps & resets cleanly
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(true);
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice(0, coalRecipe));
+            var guidePnp = AcceleratorRedstoneGuide.analyze(wb.layout, wb.simulation, wb.injectionMode,
+                    wb.effectiveTargetSpeed(), true, AcceleratorConfig.DEFAULT);
+            tour.refresh(guidePnp, AssemblyPreview.computeOccupiedBounds(
+                    wb.layout.placements(Rotation.NONE, net.minecraft.world.level.block.Mirror.NONE, maxDist),
+                    wb.layout.width(), wb.layout.length()));
+            assertTrue(tour.count() >= 5, "Plug-and-Play collision recipe should have power, C1, C2, start, collect steps");
+            assertTrue(tour.available(AcceleratorTour.Point.C1));
+            assertTrue(tour.available(AcceleratorTour.Point.C2));
+            assertTrue(tour.available(AcceleratorTour.Point.S));
+            assertTrue(tour.available(AcceleratorTour.Point.X));
+
+            tour.step(1);
+            assertTrue(tour.guiding());
+            assertEquals(AcceleratorTour.Point.C1, tour.focused());
+            wb.previewZoom = 2.5f;
+            wb.previewPanX = 3.0f;
+            wb.previewPanZ = -2.0f;
+            tour.reset();
+            assertFalse(tour.guiding());
+            assertNull(tour.focused());
+            assertEquals(1.0f, wb.previewZoom, 1e-4f);
+            assertEquals(0.0f, wb.previewPanX, 1e-4f);
+            assertEquals(0.0f, wb.previewPanZ, 1e-4f);
+
+            // 2. Manual Redstone Collision Recipe: includes Sensor S trigger step
+            wb.toggleSimpleAutoRedstone();
+            var guideManual = AcceleratorRedstoneGuide.analyze(wb.layout, wb.simulation, wb.injectionMode,
+                    wb.effectiveTargetSpeed(), true, AcceleratorConfig.DEFAULT);
+            tour.refresh(guideManual, AssemblyPreview.computeOccupiedBounds(
+                    wb.layout.placements(Rotation.NONE, net.minecraft.world.level.block.Mirror.NONE, maxDist),
+                    wb.layout.width(), wb.layout.length()));
+            assertTrue(tour.count() >= 6, "Manual collision recipe must include Sensor S wiring step");
+            boolean hasSensorStep = false;
+            for (int i = 0; i < tour.count(); i++) {
+                tour.step(i);
+                if (tour.current().point() == AcceleratorTour.Point.S) hasSensorStep = true;
+            }
+            assertTrue(hasSensorStep, "Manual collision tour must focus Sensor S");
+
+            // 3. Black Hole: SW available and included in tour
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(true);
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.BLACK_HOLE, AcceleratorConfig.DEFAULT.requiredBlackHoleSpeed()));
+            var guideBh = AcceleratorRedstoneGuide.analyze(wb.layout, wb.simulation, wb.injectionMode,
+                    wb.effectiveTargetSpeed(), false, AcceleratorConfig.DEFAULT);
+            tour.refresh(guideBh, AssemblyPreview.computeOccupiedBounds(
+                    wb.layout.placements(Rotation.NONE, net.minecraft.world.level.block.Mirror.NONE, maxDist),
+                    wb.layout.width(), wb.layout.length()));
+            assertTrue(tour.count() >= 4, "Black Hole tour must cover power, C1, SW portal aim, and launch");
+            assertTrue(tour.available(AcceleratorTour.Point.SW));
+            assertFalse(tour.available(AcceleratorTour.Point.X));
+
+            // 4. Custom Speed: SW available and tour steps cleanly without collision point X
+            wb.applySimpleTargetChoice(new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(
+                    AcceleratorDesigner.GoalMode.CUSTOM_SPEED, 1_500));
+            var guideCustom = AcceleratorRedstoneGuide.analyze(wb.layout, wb.simulation, wb.injectionMode,
+                    wb.effectiveTargetSpeed(), false, AcceleratorConfig.DEFAULT);
+            tour.refresh(guideCustom, AssemblyPreview.computeOccupiedBounds(
+                    wb.layout.placements(Rotation.NONE, net.minecraft.world.level.block.Mirror.NONE, maxDist),
+                    wb.layout.width(), wb.layout.length()));
+            assertTrue(tour.count() >= 3);
+            assertTrue(tour.available(AcceleratorTour.Point.C1));
+            assertTrue(tour.available(AcceleratorTour.Point.SW));
+        } finally {
+            ClientPreferences.INSTANCE.setAutoDesignRedstone(origPrefRs);
+            ClientRuntimeConfig.reset();
+            wb.goalMode = origGoal;
+            wb.selectedRecipeIndex = origIdx;
+            wb.customTargetSpeed = origCustom;
+            wb.simplePriority = origPriority;
+            wb.injectionMode = origInject;
+            wb.lastRequest = origReq;
+            wb.layout.replaceWith(origLayout);
+            wb.resetPreviewView();
+        }
+    }
+
+    @Test
+    void langFilesHaveExactParityAndAccurateControllerCollectionGuidance() throws Exception {
+        Path enPath = Path.of("src/main/resources/assets/just_enough_oritech/lang/en_us.json");
+        Path ruPath = Path.of("src/main/resources/assets/just_enough_oritech/lang/ru_ru.json");
+        var en = JsonParser.parseString(Files.readString(enPath, StandardCharsets.UTF_8)).getAsJsonObject();
+        var ru = JsonParser.parseString(Files.readString(ruPath, StandardCharsets.UTF_8)).getAsJsonObject();
+
+        assertEquals(new TreeSet<>(en.keySet()), new TreeSet<>(ru.keySet()),
+                "en_us.json and ru_ru.json must contain the exact same translation keys");
+
+        String enCollect = en.get("gui.just_enough_oritech.accel.astra.collect").getAsString();
+        String ruCollect = ru.get("gui.just_enough_oritech.accel.astra.collect").getAsString();
+        assertTrue(enCollect.contains("C1") && enCollect.contains("C2"),
+                "EN collect step must direct players to Controllers C1 and C2, got: " + enCollect);
+        assertFalse(enCollect.toLowerCase(java.util.Locale.ROOT).contains("beneath x"),
+                "EN collect step must not claim crafted items drop beneath ring X");
+        assertTrue(ruCollect.contains("C1") && ruCollect.contains("C2"),
+                "RU collect step must direct players to Controllers C1 and C2, got: " + ruCollect);
+        assertFalse(ruCollect.toLowerCase(java.util.Locale.ROOT).contains("под точкой x"),
+                "RU collect step must not claim crafted items drop beneath ring X");
     }
 
     private static String transKey(net.minecraft.network.chat.Component c) {

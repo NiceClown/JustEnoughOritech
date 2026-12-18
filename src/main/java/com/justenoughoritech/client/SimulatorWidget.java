@@ -34,13 +34,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
 
+import static com.justenoughoritech.client.SimulatorFrame.*;
+
 public final class SimulatorWidget implements IRecipeWidget {
-    private static final int MAIN_W = 420, CARD_X = 424, CARD_Y = 18, CARD_W = 92, CARD_H = 204;
-    private static final int W = CARD_X + CARD_W, H = 232, CELL = 17, GX = 7, GY = 42, GRID = 5;
-    private static final int PART_SLOT_X = 21, PART_SLOT_Y = 172;
+    private static final int CELL = 17, GX = 14, GY = 44, GRID = 5;
+    private static final int PART_SLOT_X = 24, PART_SLOT_Y = 174;
     private static final int LIST_TOP = 152, LIST_HEIGHT = 70, LIST_ROWS = 6;
-    private static final int PREVIEW_X = 110, PREVIEW_Y = 54, PREVIEW_W = 149, PREVIEW_H = 100;
-    private static final int HEAT_BTN_X = 224, EYE_X = 244, TOOLS_Y = 30;
+    private static final int PREVIEW_X = 115, PREVIEW_Y = 72, PREVIEW_W = 144, PREVIEW_H = 82;
+    private static final int HEAT_BTN_X = 219, EYE_X = 241, TOOLS_Y = TOOL_Y;
     private static final int COOL = 0xFF418C50, WARM = 0xFFBE9D3D, HOT = 0xFFFF414A, SELECTED = 0xFFFFDA66;
     private static final int WARM_THRESHOLD = 65, HOT_THRESHOLD = 100;
     private static final Workbench WB = Workbench.INSTANCE;
@@ -53,6 +54,7 @@ public final class SimulatorWidget implements IRecipeWidget {
     private static DragMode gridDragMode;
     private final float scale;
     private final TextViewport textViewport = new TextViewport();
+    private final SimulatorFrame frame = new SimulatorFrame(textViewport);
     private double lastMouseX = -1, lastMouseY = -1;
     private int previewRevision = -1;
     private int previewLayer = -2;
@@ -158,7 +160,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                 return;
             }
         }
-        if (event.getButton() == 0 && list(x, y) && x >= 406) scrollbarDrag = view;
+        if (event.getButton() == 0 && list(x, y) && x >= 408) scrollbarDrag = view;
         if (event.getButton() == 0 && inPreview(x, y)) previewDrag = view;
         if (view.widget().click(x, y, event.getButton())) event.setCanceled(true);
     }
@@ -301,47 +303,34 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private void drawEditor(GuiGraphicsExtractor g) {
-        OritechTheme.panel(g, 0, 0, MAIN_W, H);
-        OritechTheme.headerBar(g, 1, 1, MAIN_W - 2, 25);
-
-        OritechTheme.subPanel(g, 4, 28, 100, 200);
-        OritechTheme.subPanel(g, 107, 28, 155, 200);
-        OritechTheme.subPanel(g, 265, 28, 151, 200);
-
-        text(g, 6, 4, 152, Component.translatable("jei.just_enough_oritech.reactor.title"), OritechTheme.TEXT_LIGHT);
-        var snapshot = ClientRuntimeConfig.snapshot();
         var compatibility = ClientRuntimeConfig.compatibility();
-        Component status = switch (compatibility) {
-            case WAITING -> tr("waiting");
-            case VERIFIED -> Component.literal(snapshot.oritechVersion());
-            case UNVERIFIED -> tr("unverified_badge", snapshot.oritechVersion());
-            case INCOMPATIBLE -> tr("incompatible", issueText(ClientRuntimeConfig.runtimeIssue()));
-        };
-        int statusColor = switch (compatibility) {
-            case VERIFIED -> OritechTheme.STATUS_OK;
-            case UNVERIFIED -> OritechTheme.STATUS_WARN;
-            default -> OritechTheme.STATUS_ALERT;
-        };
-        text(g, 240, 4, 174, status, statusColor);
+        frame.header(g, Component.translatable("jei.just_enough_oritech.reactor.title"), compatibility,
+                issueText(ClientRuntimeConfig.runtimeIssue()));
+        OritechTheme.subPanel(g, 6, PANEL_Y, 101, PANEL_H);
+        OritechTheme.subPanel(g, 111, PANEL_Y, 152, PANEL_H);
+        OritechTheme.subPanel(g, 267, PANEL_Y, 153, PANEL_H);
+        text(g, 10, 28, 94, tr("interior", WB.layout.width(), WB.layout.length()), OritechTheme.TEXT_DARK);
         drawHeatLegend(g);
-
-        text(g, GX, 31, 60, tr("interior", WB.layout.width(), WB.layout.length()), OritechTheme.TEXT_DARK);
         drawGrid(g);
         var selected = WB.selected().block();
-        text(g, GX, 129, 94, tr("selected", selected == null ? tr("empty") : selected.getName()), OritechTheme.TEXT_DARK);
+        text(g, 10, 132, 93, tr("selected", selected == null ? tr("empty") : selected.getName()), OritechTheme.TEXT_DARK);
         OritechTheme.slot(g, PART_SLOT_X, PART_SLOT_Y);
         if (selected != null) {
             g.fakeItem(new ItemStack(selected), PART_SLOT_X + 1, PART_SLOT_Y + 1);
         } else {
             g.fill(PART_SLOT_X + 1, PART_SLOT_Y + 1, PART_SLOT_X + 17, PART_SLOT_Y + 17, 0x70232930);
         }
-        text(g, GX, 191, 52, tr("layer_number", WB.selectedLayer + 1, WB.layout.height()), OritechTheme.TEXT_DARK_MUTED);
-        text(g, GX, 201, 52, tr("ports", WB.layout.energyPorts()), OritechTheme.TEXT_DARK_MUTED);
+        Component layerCount = tr("astra.layer", WB.selectedLayer + 1, WB.layout.height());
+        if (Minecraft.getInstance().font.width(layerCount) > 45) {
+            layerCount = Component.literal((WB.selectedLayer + 1) + "/" + WB.layout.height());
+        }
+        text(g, 9, 196, 46, layerCount, OritechTheme.TEXT_DARK_MUTED);
+        text(g, 59, 196, 44, tr("astra.ports", WB.layout.energyPorts()), OritechTheme.TEXT_DARK_MUTED);
 
-        text(g, 111, 32, 53, tr(WB.layersMode ? "preview_layer" : "preview_3d"), OritechTheme.TEXT_DARK);
+        text(g, PREVIEW_X, 62, 46, tr(WB.layersMode ? "preview_layer" : "preview_3d"), OritechTheme.TEXT_DARK);
         int editWidth = Math.min(GRID, WB.layout.width() - WB.gridOffsetX);
         int editLength = Math.min(GRID, WB.layout.length() - WB.gridOffsetZ);
-        text(g, 111, 45, 147, tr("edit_area_coords", WB.gridOffsetX + 1, WB.gridOffsetX + editWidth,
+        text(g, 164, 62, 95, tr("edit_area_coords", WB.gridOffsetX + 1, WB.gridOffsetX + editWidth,
                 WB.gridOffsetZ + 1, WB.gridOffsetZ + editLength), OritechTheme.TEXT_DARK_MUTED);
 
         OritechTheme.inset(g, PREVIEW_X, PREVIEW_Y, PREVIEW_W, PREVIEW_H);
@@ -372,77 +361,29 @@ public final class SimulatorWidget implements IRecipeWidget {
             text(g, PREVIEW_X + 4, PREVIEW_Y + 3, PREVIEW_W - 8, badge, badgeColor);
         }
 
-        text(g, 111, 157, 147, tr("heat_history"), OritechTheme.TEXT_DARK_MUTED);
+        text(g, PREVIEW_X, 157, PREVIEW_W, tr("heat_history"), OritechTheme.TEXT_DARK_MUTED);
         drawHeatGraph(g);
-        if (WB.designStatus != null) paragraph(g, 111, 190, 147, 2, WB.designStatus, OritechTheme.TEXT_DARK);
+        if (WB.designStatus != null) paragraph(g, PREVIEW_X, 186, PREVIEW_W, 2, WB.designStatus, OritechTheme.TEXT_DARK);
 
         var fuel = WB.inputs.fuels().isEmpty() ? null
                 : WB.inputs.fuels().get(Math.floorMod(WB.selectedFuel, WB.inputs.fuels().size()));
         var coolant = WB.inputs.coolants().isEmpty() ? ItemStack.EMPTY
                 : WB.inputs.coolants().get(Math.floorMod(WB.selectedCoolant, WB.inputs.coolants().size()));
-        resource(g, 31, "fuel", fuel == null ? ItemStack.EMPTY : fuel.item());
-        text(g, 270, 66, 141, fuel == null ? tr("none") : tr("fuel_ticks", fuel.duration()), OritechTheme.TEXT_DARK_MUTED);
+        resource(g, TOOL_Y, "fuel", fuel == null ? ItemStack.EMPTY : fuel.item());
+        text(g, 324, 47, 72, fuel == null ? tr("none") : tr("astra.fuel_ticks", fuel.duration()), OritechTheme.TEXT_DARK_MUTED);
         resource(g, 79, "coolant", coolant);
 
         if (WB.blocksMode) drawBlockList(g);
         else drawReport(g, compatibility);
-        drawBlueprintCard(g, compatibility);
-    }
-
-    private void drawBlueprintCard(GuiGraphicsExtractor g, ClientRuntimeConfig.Compatibility compatibility) {
-        boolean creative = isCreative();
-        int paperCount = countPlayerPaper();
-
-        OritechTheme.panel(g, CARD_X, CARD_Y, CARD_W, CARD_H);
-        OritechTheme.headerBar(g, CARD_X + 1, CARD_Y + 1, CARD_W - 2, 16);
-        text(g, CARD_X + 5, CARD_Y + 4, CARD_W - 10, tr("blueprint_card"), OritechTheme.TEXT_LIGHT);
-
-        Component activeName = WB.blueprintName.isBlank()
-                ? tr("blueprint_unnamed")
-                : Component.literal(WB.blueprintName);
-        text(g, CARD_X + 5, CARD_Y + 21, CARD_W - 10, activeName,
-                WB.blueprintName.isBlank() ? OritechTheme.TEXT_DARK_MUTED : OritechTheme.TEXT_DARK);
-
-        var errors = layoutErrors();
-        Component supplyLabel = creative ? tr("blueprint_creative")
-                : paperCount > 0 ? tr("blueprint_paper_count", paperCount) : tr("blueprint_no_paper");
-        int supplyColor = creative ? OritechTheme.STATUS_OK_DARK
-                : paperCount > 0 ? OritechTheme.TEXT_DARK_MUTED : OritechTheme.STATUS_ALERT_DARK;
-        text(g, CARD_X + 5, CARD_Y + 56, CARD_W - 10, supplyLabel, supplyColor);
-
-        int boxY = CARD_Y + 72;
-        OritechTheme.inset(g, CARD_X + 4, boxY, CARD_W - 8, 56);
-        var anchorOpt = ProjectionController.lockedAnchor();
-        if (anchorOpt.isPresent()) {
-            var anchor = anchorOpt.get();
-            text(g, CARD_X + 7, boxY + 4, CARD_W - 14, tr("blueprint_pos_locked"), OritechTheme.STATUS_OK);
-            text(g, CARD_X + 7, boxY + 14, CARD_W - 14,
-                    Component.literal(anchor.origin().getX() + "," + anchor.origin().getY() + "," + anchor.origin().getZ()),
-                    OritechTheme.TEXT_LIGHT);
-            text(g, CARD_X + 7, boxY + 24, CARD_W - 14,
-                    tr("blueprint_rot_deg", BlueprintData.rotationDegrees(anchor.rotation())), OritechTheme.TEXT_MUTED);
-        } else {
-            paragraph(g, CARD_X + 7, boxY + 5, CARD_W - 14, 3, tr("blueprint_pos_auto"), OritechTheme.TEXT_MUTED);
-        }
-
-        int msgY = CARD_Y + 132;
-        if (WB.blueprintStatus != null) {
-            paragraph(g, CARD_X + 5, msgY, CARD_W - 10, 3, WB.blueprintStatus,
-                    WB.blueprintStatusError ? OritechTheme.STATUS_ALERT_DARK : OritechTheme.STATUS_OK_DARK);
-        } else if (!errors.isEmpty()) {
-            paragraph(g, CARD_X + 5, msgY, CARD_W - 10, 3,
-                    Component.translatable(errors.getFirst()), OritechTheme.STATUS_ALERT_DARK);
-        } else {
-            paragraph(g, CARD_X + 5, msgY, CARD_W - 10, 3,
-                    tr("blueprint_card_bench_hint"), OritechTheme.TEXT_DARK_MUTED);
-        }
+        frame.blueprint(g, false, WB.blueprintName, isCreative(), countPlayerPaper(),
+                WB.blueprintStatus, WB.blueprintStatusError, layoutErrors());
     }
 
     private void resource(GuiGraphicsExtractor g, int y, String key, ItemStack stack) {
-        text(g, 270, y + 3, 98, tr(key), OritechTheme.TEXT_DARK);
-        if (!stack.isEmpty()) g.fakeItem(stack, 392, y - 1);
-        OritechTheme.inset(g, 288, y + 17, 106, 14);
-        text(g, 291, y + 20, 100, stack.isEmpty() ? tr("none") : stack.getHoverName(), OritechTheme.TEXT_LIGHT);
+        text(g, 271, y + 4, "fuel".equals(key) ? 51 : 124, tr(key), OritechTheme.TEXT_DARK);
+        if (!stack.isEmpty()) g.fakeItem(stack, 399, y);
+        OritechTheme.inset(g, 289, y + 18, 109, BUTTON_H);
+        text(g, 292, y + 22, 103, stack.isEmpty() ? tr("none") : stack.getHoverName(), OritechTheme.TEXT_LIGHT);
     }
 
     private void drawGrid(GuiGraphicsExtractor g) {
@@ -576,8 +517,8 @@ public final class SimulatorWidget implements IRecipeWidget {
     private void drawHeatLegend(GuiGraphicsExtractor g) {
         var font = Minecraft.getInstance().font;
         var label = tr("heat_legend");
-        int x = 6;
-        g.text(font, label, x, 15, OritechTheme.TEXT_MUTED, false);
+        int x = PREVIEW_X;
+        text(g, x, 28, font.width(label), label, OritechTheme.TEXT_DARK);
         x += font.width(label) + 7;
         x = legendEntry(g, x, COOL, tr("heat_legend_cool", WARM_THRESHOLD), false);
         x = legendEntry(g, x, WARM, tr("heat_legend_warm", WARM_THRESHOLD, HOT_THRESHOLD), false);
@@ -586,10 +527,11 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private int legendEntry(GuiGraphicsExtractor g, int x, int color, Component label, boolean outline) {
-        if (outline) g.outline(x, 15, 7, 7, color);
-        else g.fill(x, 15, x + 7, 22, color);
+        g.fill(x, 28, x + 8, 36, OritechTheme.INSET_BG);
+        if (outline) g.outline(x, 28, 8, 8, color);
+        else g.fill(x, 28, x + 8, 36, color);
         int width = Minecraft.getInstance().font.width(label);
-        text(g, x + 10, 15, Math.min(width, 414 - x - 10), label, OritechTheme.TEXT_MUTED);
+        text(g, x + 10, 28, Math.min(width, 416 - x - 10), label, OritechTheme.TEXT_DARK);
         return x + width + 16;
     }
 
@@ -600,59 +542,59 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private void drawHeatGraph(GuiGraphicsExtractor g) {
-        OritechTheme.inset(g, 110, 167, 149, 20);
+        OritechTheme.inset(g, PREVIEW_X, 167, PREVIEW_W, 16);
         if (WB.simulation == null) return;
         int[] history = WB.simulation.heatHistory();
         for (int i = 0; i < history.length; i++) {
-            int bar = Math.clamp((int) (17d * history[i] / Math.max(1, ClientRuntimeConfig.config().maxHeat())), 1, 17);
-            int x = 111 + i * 147 / Math.max(1, history.length);
-            g.fill(x, 186 - bar, 111 + (i + 1) * 147 / history.length, 186, heatColor(history[i]));
+            int bar = Math.clamp((int) (13d * history[i] / Math.max(1, ClientRuntimeConfig.config().maxHeat())), 1, 13);
+            int x = PREVIEW_X + 1 + i * (PREVIEW_W - 2) / Math.max(1, history.length);
+            g.fill(x, 182 - bar, PREVIEW_X + 1 + (i + 1) * (PREVIEW_W - 2) / history.length, 182, heatColor(history[i]));
         }
     }
 
     private void drawReport(GuiGraphicsExtractor g, ClientRuntimeConfig.Compatibility compatibility) {
-        OritechTheme.inset(g, 269, 134, 144, 91);
+        OritechTheme.inset(g, 271, 134, 145, 88);
         if (compatibility == ClientRuntimeConfig.Compatibility.WAITING) {
-            paragraph(g, 273, 140, 136, 3, tr("waiting"), OritechTheme.TEXT_MUTED);
+            paragraph(g, 275, 140, 136, 3, tr("waiting"), OritechTheme.TEXT_MUTED);
             return;
         }
         if (compatibility == ClientRuntimeConfig.Compatibility.INCOMPATIBLE) {
-            paragraph(g, 273, 140, 136, 4, issueText(ClientRuntimeConfig.runtimeIssue()), OritechTheme.STATUS_ALERT);
-            paragraph(g, 273, 184, 136, 3, tr("install", ClientRuntimeConfig.latestCompatible()), OritechTheme.STATUS_ALERT);
+            paragraph(g, 275, 140, 136, 4, issueText(ClientRuntimeConfig.runtimeIssue()), OritechTheme.STATUS_ALERT);
+            paragraph(g, 275, 184, 136, 3, tr("install", ClientRuntimeConfig.latestCompatible()), OritechTheme.STATUS_ALERT);
             return;
         }
         var sim = WB.simulation;
         String state = sim == null ? "ready" : sim.status().name().toLowerCase(java.util.Locale.ROOT);
-        text(g, 273, 138, 136, tr("state", tr("state." + state)), OritechTheme.TEXT_LIGHT);
+        text(g, 275, 138, 136, tr("state", tr("state." + state)), OritechTheme.TEXT_LIGHT);
         if (sim == null) {
-            paragraph(g, 273, 152, 136, 6, WB.issue == null ? tr("empty_run") : issueText(WB.issue), OritechTheme.TEXT_MUTED);
+            paragraph(g, 275, 152, 136, 6, WB.issue == null ? tr("empty_run") : issueText(WB.issue), OritechTheme.TEXT_MUTED);
             return;
         }
-        text(g, 273, 150, 136, tr("power", sim.generation()), OritechTheme.TEXT_LIGHT);
-        text(g, 273, 162, 136, tr("export", sim.exportRate()), OritechTheme.CYAN_BRIGHT);
-        text(g, 273, 174, 136, tr("peak", sim.maxHeatSeen(), ClientRuntimeConfig.config().maxHeat()), heatColor(sim.maxHeatSeen()));
+        text(g, 275, 150, 136, tr("power", sim.generation()), OritechTheme.TEXT_LIGHT);
+        text(g, 275, 162, 136, tr("export", sim.exportRate()), OritechTheme.TEXT_LIGHT);
+        text(g, 275, 174, 136, tr("peak", sim.maxHeatSeen(), ClientRuntimeConfig.config().maxHeat()), heatColor(sim.maxHeatSeen()));
         Component risk = switch (sim.status()) {
             case MELTDOWN -> tr("meltdown");
             case SAFE_COOLDOWN -> tr("cooldown", ClientRuntimeConfig.config().safeModeCooldown());
             case STEADY -> tr("steady", sim.ticks());
             default -> sim.unstableTicks() > 0 ? tr("failure", sim.ticksToMeltdown()) : tr("no_risk");
         };
-        text(g, 273, 186, 136, risk, sim.unstableTicks() > 0 ? OritechTheme.STATUS_ALERT : OritechTheme.STATUS_OK);
+        text(g, 275, 186, 136, risk, sim.unstableTicks() > 0 ? OritechTheme.STATUS_ALERT : OritechTheme.STATUS_OK);
 
-        g.fill(272, 198, 410, 199, 0xFF363B42);
+        g.fill(275, 196, 412, 197, 0xFF363B42);
         String fuelRate = ReactorSimulation.formatRate(sim.fuelPerMinute());
-        drawRateRow(g, 202, tr("economy.fuel_short"), Component.literal(fuelRate + "/m"));
+        drawRateRow(g, 200, tr("economy.fuel_short"), Component.literal(fuelRate + "/m"));
         Component coolValue = sim.coolantPerSecond() > 0.0
                 ? Component.literal(ReactorSimulation.formatRate(sim.coolantPerMinute()) + "/m")
                 : tr("economy.passive");
-        drawRateRow(g, 213, tr("economy.coolant_short"), coolValue);
+        drawRateRow(g, 211, tr("economy.coolant_short"), coolValue);
     }
 
     private void drawRateRow(GuiGraphicsExtractor g, int y, Component label, Component value) {
         var font = Minecraft.getInstance().font;
-        text(g, 273, y, 68, label, OritechTheme.TEXT_MUTED);
-        int vw = font.width(value);
-        text(g, 409 - vw, y, vw, value, OritechTheme.ORANGE_BRIGHT);
+        int vw = Math.min(87, font.width(value));
+        text(g, 275, y, 133 - vw, label, OritechTheme.TEXT_MUTED);
+        text(g, 412 - vw, y, vw, value, OritechTheme.TEXT_LIGHT);
     }
 
     private static Component issueText(String issue) {
@@ -669,20 +611,20 @@ public final class SimulatorWidget implements IRecipeWidget {
         var entries = blockList();
         int max = Math.max(0, entries.size() - LIST_ROWS);
         WB.blockOffset = Math.clamp(WB.blockOffset, 0, max);
-        text(g, 270, 137, 143, tr("total", entries.stream().mapToInt(Map.Entry::getValue).sum()), OritechTheme.TEXT_DARK);
-        OritechTheme.inset(g, 270, LIST_TOP, 144, LIST_HEIGHT);
+        text(g, 271, 138, 145, tr("total", entries.stream().mapToInt(Map.Entry::getValue).sum()), OritechTheme.TEXT_DARK);
+        OritechTheme.inset(g, 271, LIST_TOP, 145, LIST_HEIGHT);
         for (int i = 0; i < LIST_ROWS && WB.blockOffset + i < entries.size(); i++) {
             var entry = entries.get(WB.blockOffset + i);
             var name = BuiltInRegistries.BLOCK.getValue(Identifier.parse(entry.getKey())).getName();
-            text(g, 272, LIST_TOP + 2 + i * 11, 99, name, OritechTheme.TEXT_LIGHT);
+            text(g, 274, LIST_TOP + 2 + i * 11, 95, name, OritechTheme.TEXT_LIGHT);
             String count = Integer.toString(entry.getValue());
             var font = Minecraft.getInstance().font;
-            text(g, 402 - font.width(count), LIST_TOP + 2 + i * 11, 30, Component.literal(count), OritechTheme.ORANGE_BRIGHT);
+            text(g, 404 - font.width(count), LIST_TOP + 2 + i * 11, font.width(count), Component.literal(count), OritechTheme.ORANGE_BRIGHT);
         }
         int slider = sliderHeight(entries.size());
         int top = LIST_TOP + (max == 0 ? 0 : (LIST_HEIGHT - slider) * WB.blockOffset / max);
-        g.fill(406, LIST_TOP, 414, LIST_TOP + LIST_HEIGHT, 0xFF14161A);
-        OritechTheme.button(g, 406, top, 8, slider,
+        g.fill(408, LIST_TOP, 416, LIST_TOP + LIST_HEIGHT, 0xFF14161A);
+        OritechTheme.button(g, 408, top, 8, slider,
                 max == 0 ? OritechTheme.ButtonStyle.DARK : OritechTheme.ButtonStyle.ORANGE, false, max > 0);
     }
 
@@ -697,8 +639,8 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private void drawEye(GuiGraphicsExtractor g) {
-        int x = EYE_X + 3, y = TOOLS_Y + 3;
-        int ink = OritechTheme.TEXT_LIGHT;
+        int x = EYE_X + 5, y = TOOLS_Y + 5;
+        int ink = WB.showEditArea ? OritechTheme.TEXT_DARK : OritechTheme.TEXT_LIGHT;
         g.fill(x + 2, y, x + 6, y + 1, ink);
         g.fill(x + 1, y + 1, x + 7, y + 2, ink);
         g.fill(x, y + 2, x + 2, y + 4, ink);
@@ -727,17 +669,17 @@ public final class SimulatorWidget implements IRecipeWidget {
             OritechTheme.button(g, x, y, w, h, style, at(mx, my), enabled);
             if (!label.getString().isEmpty()) {
                 int color = OritechTheme.buttonTextColor(style, enabled);
-                viewport.line(g, Minecraft.getInstance().font, label, x + 3, y + (h - 8) / 2, w - 6, color, true);
+                viewport.line(g, Minecraft.getInstance().font, label, x + 2, y + (h - 8) / 2, w - 4, color, true);
             }
         }
     }
 
     private Control control(int x, int y, int width, String key, OritechTheme.ButtonStyle style, Runnable action) {
-        return new Control(x, y, width, 14, tr(key), tr("control." + key), true, style, action);
+        return new Control(x, y, width, BUTTON_H, tr(key), tr("control." + key), true, style, action);
     }
 
     private Control arrow(int x, int y, String label, String actionKey, Runnable action) {
-        return new Control(x, y, 16, 14, Component.literal(label), tr("control." + actionKey),
+        return new Control(x, y, 16, BUTTON_H, Component.literal(label), tr("control." + actionKey),
                 true, OritechTheme.ButtonStyle.DARK, action);
     }
 
@@ -750,100 +692,102 @@ public final class SimulatorWidget implements IRecipeWidget {
 
     private List<Control> buttons() {
         var controls = new ArrayList<Control>();
-        controls.add(new Control(162, 3, 74, 12, tr("switch_to_accel"), tr("control.switch_to_accel"), true,
-                OritechTheme.ButtonStyle.ORANGE, com.justenoughoritech.compat.jei.JEIPlugin::openAcceleratorSimulator));
+        controls.add(new Control(426, 5, 84, 14, tr("switch_to_accel"), tr("control.switch_to_accel"), true,
+                OritechTheme.ButtonStyle.DARK, com.justenoughoritech.compat.jei.JEIPlugin::openAcceleratorSimulator));
         Component symLabel = switch (WB.symmetry) {
             case OFF -> tr("symmetry.off");
             case X -> tr("symmetry.x");
             case Z -> tr("symmetry.z");
             case QUAD -> tr("symmetry.quad");
         };
-        controls.add(new Control(68, 29, 32, 12, symLabel,
+        controls.add(new Control(115, TOOLS_Y, 36, BUTTON_H, symLabel,
                 tr("control.symmetry", WB.symmetry == Workbench.Symmetry.OFF ? tr("none") : symLabel), true,
-                WB.symmetry == Workbench.Symmetry.OFF ? OritechTheme.ButtonStyle.DARK : OritechTheme.ButtonStyle.GREEN,
+                WB.symmetry == Workbench.Symmetry.OFF ? OritechTheme.ButtonStyle.DARK : OritechTheme.ButtonStyle.LIGHT,
                 WB::cycleSymmetry));
-        controls.add(stepControl(7, 140, "width_minus", step -> resize(-step, 0)));
-        controls.add(stepControl(30, 140, "width_plus", step -> resize(step, 0)));
-        controls.add(stepControl(55, 140, "length_minus", step -> resize(0, -step)));
-        controls.add(stepControl(78, 140, "length_plus", step -> resize(0, step)));
-        controls.add(stepControl(7, 156, "height_minus", step -> height(-step)));
-        controls.add(stepControl(30, 156, "height_plus", this::height));
-        controls.add(control(55, 156, 45, WB.layersMode ? "assembly" : "layer", OritechTheme.ButtonStyle.DARK,
+        controls.add(stepControl(10, 142, "width_minus", step -> resize(-step, 0)));
+        controls.add(stepControl(33, 142, "width_plus", step -> resize(step, 0)));
+        controls.add(stepControl(58, 142, "length_minus", step -> resize(0, -step)));
+        controls.add(stepControl(81, 142, "length_plus", step -> resize(0, step)));
+        controls.add(stepControl(10, 158, "height_minus", step -> height(-step)));
+        controls.add(stepControl(33, 158, "height_plus", this::height));
+        controls.add(control(58, 158, 45, WB.layersMode ? "assembly" : "layer", OritechTheme.ButtonStyle.DARK,
                 () -> WB.layersMode = !WB.layersMode));
-        controls.add(new Control(7, 173, 13, 16, Component.literal("<"), tr("control.part_previous"),
+        controls.add(new Control(10, 174, 13, 16, Component.literal("<"), tr("control.part_previous"),
                 true, OritechTheme.ButtonStyle.DARK, () -> WB.cyclePart(-1)));
-        controls.add(new Control(40, 173, 13, 16, Component.literal(">"), tr("control.part_next"),
+        controls.add(new Control(43, 174, 13, 16, Component.literal(">"), tr("control.part_next"),
                 true, OritechTheme.ButtonStyle.DARK, () -> WB.cyclePart(1)));
-        controls.add(new Control(55, 173, 45, 16, tr("preview"), tr("control.preview"),
+        controls.add(new Control(58, 175, 45, 16, tr("preview"), tr("control.preview"),
                 true, OritechTheme.ButtonStyle.DARK, ProjectionController::begin));
         if (WB.clipboard == null) {
-            controls.add(new Control(60, 192, 40, 16, tr("copy"), tr("control.copy_empty"),
+            controls.add(new Control(348, 5, 74, 14, tr("copy"), tr("control.copy_empty"),
                     true, OritechTheme.ButtonStyle.DARK, SimulatorWidget::copyVisibleGrid));
         } else {
-            controls.add(new Control(60, 192, 40, 16,
+            controls.add(new Control(348, 5, 74, 14,
                     WB.pasteMode ? Component.literal(WB.clipboard.width() + "×" + WB.clipboard.length()) : tr("paste"),
                     tr(WB.pasteMode ? "control.paste_active" : "control.paste_ready", WB.clipboard.width(), WB.clipboard.length()),
-                    true, WB.pasteMode ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.ORANGE,
+                    true, WB.pasteMode ? OritechTheme.ButtonStyle.LIGHT : OritechTheme.ButtonStyle.ORANGE,
                     () -> WB.pasteMode = !WB.pasteMode));
         }
-        controls.add(arrow(7, 212, "<", "layer_previous", () -> layer(-1)));
-        controls.add(arrow(24, 212, ">", "layer_next", () -> layer(1)));
-        controls.add(stepControl(55, 212, "port_minus", step -> ports(-step)));
-        controls.add(stepControl(78, 212, "port_plus", this::ports));
+        controls.add(new Control(10, 208, 22, 14, Component.literal("<"), tr("control.layer_previous"),
+                true, OritechTheme.ButtonStyle.DARK, () -> layer(-1)));
+        controls.add(new Control(33, 208, 22, 14, Component.literal(">"), tr("control.layer_next"),
+                true, OritechTheme.ButtonStyle.DARK, () -> layer(1)));
+        controls.add(stepControl(58, 208, "port_minus", step -> ports(-step)));
+        controls.add(stepControl(81, 208, "port_plus", this::ports));
 
-        controls.add(new Control(166, TOOLS_Y, 56, 13, tr("layout_tools"), tr("control.layout_tools"), true,
+        controls.add(new Control(153, TOOLS_Y, 64, BUTTON_H, tr("layout_tools"), tr("control.layout_tools"), true,
                 OritechTheme.ButtonStyle.DARK, () -> {
             var mc = Minecraft.getInstance();
             mc.setScreen(new LayoutToolsScreen(mc.screen));
         }));
         boolean ready = WB.inputs.available() && ClientRuntimeConfig.compatibility() != ClientRuntimeConfig.Compatibility.INCOMPATIBLE;
-        controls.add(new Control(HEAT_BTN_X, TOOLS_Y, 18, 13, Component.literal("T°"),
+        controls.add(new Control(HEAT_BTN_X, TOOLS_Y, 20, BUTTON_H, Component.literal("T°"),
                 tr(WB.heatmap3d ? "heatmap_hide" : "heatmap_show"), !WB.layersMode,
-                !WB.layersMode && WB.heatmap3d ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
+                !WB.layersMode && WB.heatmap3d ? OritechTheme.ButtonStyle.LIGHT : OritechTheme.ButtonStyle.DARK,
                 () -> {
                     WB.heatmap3d = !WB.heatmap3d;
                     if (WB.heatmap3d && WB.simulation == null && ready && layoutErrors().isEmpty()) {
                         WB.start();
                     }
                 }));
-        controls.add(new Control(EYE_X, TOOLS_Y, 14, 13, Component.empty(),
+        controls.add(new Control(EYE_X, TOOLS_Y, 18, BUTTON_H, Component.empty(),
                 tr(WB.showEditArea ? "edit_area_hide" : "edit_area_show"), true,
-                WB.showEditArea ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
+                WB.showEditArea ? OritechTheme.ButtonStyle.LIGHT : OritechTheme.ButtonStyle.DARK,
                 () -> WB.showEditArea = !WB.showEditArea));
 
-        controls.add(arrow(270, 48, "<", "fuel_previous", () -> fuel(-1)));
-        controls.add(arrow(396, 48, ">", "fuel_next", () -> fuel(1)));
-        controls.add(arrow(270, 95, "<", "coolant_previous", () -> coolant(-1)));
-        controls.add(arrow(396, 95, ">", "coolant_next", () -> coolant(1)));
-        controls.add(new Control(270, 117, 44, 14, tr(WB.running ? "pause" : "run"),
+        controls.add(arrow(271, 61, "<", "fuel_previous", () -> fuel(-1)));
+        controls.add(arrow(400, 61, ">", "fuel_next", () -> fuel(1)));
+        controls.add(arrow(271, 97, "<", "coolant_previous", () -> coolant(-1)));
+        controls.add(arrow(400, 97, ">", "coolant_next", () -> coolant(1)));
+        controls.add(new Control(271, 115, 44, BUTTON_H, tr(WB.running ? "pause" : "run"),
                 tr(WB.running ? "control.pause" : "control.run"), ready,
-                WB.running ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.ORANGE, () -> {
+                WB.running ? OritechTheme.ButtonStyle.LIGHT : OritechTheme.ButtonStyle.DARK, () -> {
             if (WB.running) WB.pause(); else WB.start();
         }));
-        controls.add(control(316, 117, 46, "reset", OritechTheme.ButtonStyle.DARK, WB::reset));
-        controls.add(control(364, 117, 50, WB.blocksMode ? "results" : "blocks", OritechTheme.ButtonStyle.DARK,
+        controls.add(control(317, 115, 46, "reset", OritechTheme.ButtonStyle.DARK, WB::reset));
+        controls.add(control(365, 115, 51, WB.blocksMode ? "results" : "blocks", OritechTheme.ButtonStyle.DARK,
                 () -> WB.blocksMode = !WB.blocksMode));
-        controls.add(new Control(110, 209, 149, 16, tr("auto"), tr("control.auto"), ready && !WB.designing(),
+        controls.add(new Control(PREVIEW_X, 205, PREVIEW_W, 17, tr("auto"), tr("control.auto"), ready && !WB.designing(),
                 OritechTheme.ButtonStyle.ORANGE, () -> {
             var mc = Minecraft.getInstance();
             mc.setScreen(new AutoDesignScreen(mc.screen));
         }));
 
         boolean validWrite = ready && layoutErrors().isEmpty();
-        controls.add(new Control(CARD_X + 6, CARD_Y + 34, CARD_W - 12, 18, tr("blueprint_write_open"),
-                tr("control.blueprint_bench"), validWrite, OritechTheme.ButtonStyle.ORANGE, this::openBlueprintBench));
+        controls.add(new Control(CARD_X + 4, 69, CARD_W - 8, 17, tr("blueprint_write_open"),
+                tr("control.blueprint_bench"), validWrite, OritechTheme.ButtonStyle.DARK, this::openBlueprintBench));
         boolean hasAnchor = ProjectionController.lockedAnchor().isPresent();
-        controls.add(new Control(CARD_X + 7, CARD_Y + 109, CARD_W - 14, 14,
+        controls.add(new Control(CARD_X + 7, 126, CARD_W - 14, BUTTON_H,
                 tr(hasAnchor ? "blueprint_clear_btn" : "blueprint_set_btn"),
                 tr(hasAnchor ? "control.blueprint_clear" : "control.blueprint_set"), true,
-                hasAnchor ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK,
+                hasAnchor ? OritechTheme.ButtonStyle.LIGHT : OritechTheme.ButtonStyle.DARK,
                 hasAnchor ? ProjectionController::clearLockedAnchor : ProjectionController::begin));
 
-        controls.add(new Control(CARD_X + 4, CARD_Y + 165, 41, 15, tr("blueprint_load_btn"),
+        controls.add(new Control(CARD_X + 4, 186, 38, BUTTON_H, tr("blueprint_load_btn"),
                 tr("control.blueprint_load"), true, OritechTheme.ButtonStyle.DARK, this::loadFromInventory));
-        controls.add(new Control(CARD_X + 47, CARD_Y + 165, 41, 15, tr("blueprint_scan_btn"),
+        controls.add(new Control(CARD_X + 44, 186, 38, BUTTON_H, tr("blueprint_scan_btn"),
                 tr("control.blueprint_scan"), true, OritechTheme.ButtonStyle.DARK, this::scanNearbyReactor));
-        controls.add(new Control(CARD_X + 4, CARD_Y + 183, CARD_W - 8, 15, tr("blueprint_library_btn"),
+        controls.add(new Control(CARD_X + 4, 205, CARD_W - 8, 17, tr("blueprint_library_btn"),
                 tr("control.blueprint_library"), true, OritechTheme.ButtonStyle.DARK, () -> {
             var mc = Minecraft.getInstance();
             mc.setScreen(new BlueprintLibraryScreen(mc.screen));
@@ -984,7 +928,7 @@ public final class SimulatorWidget implements IRecipeWidget {
     private static boolean grid(double x, double y) { return x >= GX && x < GX + GRID * CELL && y >= GY && y < GY + GRID * CELL; }
     private static boolean inPartSlot(double x, double y) { return x >= PART_SLOT_X && x < PART_SLOT_X + 18 && y >= PART_SLOT_Y && y < PART_SLOT_Y + 18; }
     private static boolean inPreview(double x, double y) { return x >= PREVIEW_X && x < PREVIEW_X + PREVIEW_W && y >= PREVIEW_Y && y < PREVIEW_Y + PREVIEW_H; }
-    private static boolean list(double x, double y) { return WB.blocksMode && x >= 270 && x < 414 && y >= LIST_TOP && y < LIST_TOP + LIST_HEIGHT; }
+    private static boolean list(double x, double y) { return WB.blocksMode && x >= 271 && x < 416 && y >= LIST_TOP && y < LIST_TOP + LIST_HEIGHT; }
 
     @Override
     public void getTooltip(ITooltipBuilder tooltip, double mx, double my) {
@@ -995,7 +939,7 @@ public final class SimulatorWidget implements IRecipeWidget {
             if (button.variableStep()) tooltip.add(tr("control.step"));
             return;
         }
-        if (x >= 240 && x < 416 && y >= 2 && y < 14
+        if (x >= 170 && x < 344 && y >= 2 && y < 22
                 && ClientRuntimeConfig.compatibility() == ClientRuntimeConfig.Compatibility.UNVERIFIED) {
             tooltip.add(tr("unverified_tooltip", ClientRuntimeConfig.latestCompatible()).copy().withStyle(ChatFormatting.YELLOW));
             return;
@@ -1006,7 +950,16 @@ public final class SimulatorWidget implements IRecipeWidget {
             tooltip.add(tr("part_slot_tip").copy().withStyle(ChatFormatting.GRAY));
             return;
         }
-        if (x >= 6 && x < 414 && y >= 14 && y < 24) {
+        if (x >= 10 && x < 103 && y >= 194 && y < 207) {
+            tooltip.add(x < 57 ? tr("layer_number", WB.selectedLayer + 1, WB.layout.height())
+                    : tr("ports", WB.layout.energyPorts()));
+            return;
+        }
+        if (x >= 324 && x < 399 && y >= TOOL_Y && y < TOOL_Y + BUTTON_H && !WB.inputs.fuels().isEmpty()) {
+            tooltip.add(tr("fuel_ticks", WB.inputs.fuels().get(Math.floorMod(WB.selectedFuel, WB.inputs.fuels().size())).duration()));
+            return;
+        }
+        if (x >= PREVIEW_X && x < 416 && y >= 26 && y < 38) {
             tooltip.add(tr("heat_legend_tip", ClientRuntimeConfig.config().maxHeat()));
             return;
         }
@@ -1047,7 +1000,7 @@ public final class SimulatorWidget implements IRecipeWidget {
             tooltip.add(tr("preview_orbit_tip"));
             return;
         }
-        if (!WB.blocksMode && WB.simulation != null && x >= 270 && x < 414 && y >= 198 && y < 226) {
+        if (!WB.blocksMode && WB.simulation != null && x >= 271 && x < 416 && y >= 197 && y < 222) {
             var sim = WB.simulation;
             tooltip.add(tr("economy.title").copy().withStyle(ChatFormatting.GOLD));
             tooltip.add(tr("economy.fuel_detail",
@@ -1068,23 +1021,23 @@ public final class SimulatorWidget implements IRecipeWidget {
             }
             return;
         }
-        if (x >= 288 && x < 394 && y >= 48 && y < 63 && !WB.inputs.fuels().isEmpty()) {
+        if (x >= 289 && x < 398 && y >= 61 && y < 77 && !WB.inputs.fuels().isEmpty()) {
             tooltip.add(WB.inputs.fuels().get(Math.floorMod(WB.selectedFuel, WB.inputs.fuels().size())).item().getHoverName());
             return;
         }
-        if (x >= 288 && x < 394 && y >= 95 && y < 110 && !WB.inputs.coolants().isEmpty()) {
+        if (x >= 289 && x < 398 && y >= 97 && y < 113 && !WB.inputs.coolants().isEmpty()) {
             tooltip.add(WB.inputs.coolants().get(Math.floorMod(WB.selectedCoolant, WB.inputs.coolants().size())).getHoverName());
             return;
         }
-        if (x >= GX && x < 102 && y >= 128 && y < 138 && WB.selected().block() != null) {
+        if (x >= 10 && x < 103 && y >= 131 && y < 141 && WB.selected().block() != null) {
             tooltip.add(WB.selected().block().getName());
             return;
         }
-        if (x >= 110 && x < 258 && y >= 189 && y < 208 && WB.designStatus != null) {
+        if (x >= PREVIEW_X && x < PREVIEW_X + PREVIEW_W && y >= 185 && y < 205 && WB.designStatus != null) {
             tooltip.add(WB.designStatus);
             return;
         }
-        if (list(x, y) && x < 406) {
+        if (list(x, y) && x < 408) {
             var entries = blockList();
             int localRow = ((int) y - LIST_TOP) / 11;
             int row = WB.blockOffset + localRow;
@@ -1103,7 +1056,7 @@ public final class SimulatorWidget implements IRecipeWidget {
             return true;
         }
         if (button != 0) return false;
-        if (list(x, y) && x >= 406) {
+        if (list(x, y) && x >= 408) {
             scrollBar(y);
             return true;
         }

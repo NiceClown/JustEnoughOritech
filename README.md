@@ -23,6 +23,17 @@ Created by **NiceClown**. See the [Changelog](CHANGELOG.md) for full release not
   <img src="docs/media/demo-printer-build.gif" alt="Translucent Ghost Projection and Autonomous 3D Printer" width="49%"/>
 </p>
 
+## What's New in 1.1.1
+
+The Particle Accelerator opens in **Simple Mode**. Pick a recipe and choose **How to start** for a five-step walkthrough. Click a label on the model to focus the camera on a controller, sensor, switch or collision point. **Show all** brings the whole build back into view.
+
+- Choose **Balanced**, **Compact**, **Fast** or **Low cost** in Settings. Advanced Mode retains the full editor and adds clickable minimap labels.
+- The Reactor and Accelerator now share a consistent frame, blueprint controls and materials list.
+- End and Nether Portal layouts now use head-on collisions. The Black Hole guide explains how to aim at an active portal.
+- Custom collision recipes support targets up to 100,000 J, including repeater delays above the speed sensor limit.
+
+See the [full 1.1.1 changelog](CHANGELOG.md) for compatibility details and fixes.
+
 ## What's New in 1.1.0
 
 - **Particle Accelerator JEI Simulator & Planar Pan-First 3D Camera**: dedicated **Oritech Accelerator** JEI category with 1-click `[Accelerator ›]` / `[‹ Reactor]` switcher, 3-column UI matching the Reactor Simulator, high-contrast 2D vector track editor, **`36°` planar pan-first 3D Assembly view** (`LMB` cursor-locked pan, `Shift + LMB` / `MMB` 3D orbit, wheel zoom, `RMB` reset, and Quick-Focus POI buttons `Fit` / `C1` / `C2` / `S` / `SW`), toggleable 3D particle beam & live orbiting packets, and a **scrollable & searchable Recipe/Target Picker Table** ready for custom modpack `oritech:particle_collision` recipes.

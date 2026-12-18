@@ -22,7 +22,8 @@ public final class ClientPreferences {
     private boolean loaded;
     private AcceleratorRedstoneScreen.ViewMode redstoneViewMode = AcceleratorRedstoneScreen.ViewMode.DETAILED;
     private AcceleratorRedstoneScreen.CalibrationMethod redstoneFilterMethod = AcceleratorRedstoneScreen.CalibrationMethod.SIMPLE_DUST;
-    private boolean autoDesignRedstone;
+    private AcceleratorSimulatorWidget.UiMode acceleratorUiMode = AcceleratorSimulatorWidget.UiMode.SIMPLE;
+    private boolean autoDesignRedstone = true;
 
     ClientPreferences(Path file) {
         this.file = file;
@@ -60,6 +61,18 @@ public final class ClientPreferences {
         save();
     }
 
+    public synchronized AcceleratorSimulatorWidget.UiMode acceleratorUiMode() {
+        ensureLoaded();
+        return acceleratorUiMode;
+    }
+
+    public synchronized void setAcceleratorUiMode(AcceleratorSimulatorWidget.UiMode mode) {
+        ensureLoaded();
+        if (mode == null || mode == acceleratorUiMode) return;
+        acceleratorUiMode = mode;
+        save();
+    }
+
     public synchronized boolean autoDesignRedstone() {
         ensureLoaded();
         return autoDesignRedstone;
@@ -89,7 +102,12 @@ public final class ClientPreferences {
                 redstoneFilterMethod = parseEnum(obj.get("redstoneFilterMethod").getAsString(),
                         AcceleratorRedstoneScreen.CalibrationMethod.class, redstoneFilterMethod);
             }
-            if (obj.has("autoDesignRedstone") && obj.get("autoDesignRedstone").isJsonPrimitive()) {
+            boolean hasUiModeKey = obj.has("acceleratorUiMode") && obj.get("acceleratorUiMode").isJsonPrimitive();
+            if (hasUiModeKey) {
+                acceleratorUiMode = parseEnum(obj.get("acceleratorUiMode").getAsString(),
+                        AcceleratorSimulatorWidget.UiMode.class, acceleratorUiMode);
+            }
+            if (hasUiModeKey && obj.has("autoDesignRedstone") && obj.get("autoDesignRedstone").isJsonPrimitive()) {
                 autoDesignRedstone = obj.get("autoDesignRedstone").getAsBoolean();
             }
         } catch (Exception e) {
@@ -102,6 +120,7 @@ public final class ClientPreferences {
         try {
             if (file.getParent() != null) Files.createDirectories(file.getParent());
             JsonObject obj = new JsonObject();
+            obj.addProperty("acceleratorUiMode", acceleratorUiMode.name());
             obj.addProperty("redstoneViewMode", redstoneViewMode.name());
             obj.addProperty("redstoneFilterMethod", redstoneFilterMethod.name());
             obj.addProperty("autoDesignRedstone", autoDesignRedstone);

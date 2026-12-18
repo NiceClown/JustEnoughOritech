@@ -20,7 +20,26 @@ public final class AcceleratorDesigner {
         BLACK_HOLE,
         END_PORTAL,
         NETHER_PORTAL,
-        CUSTOM_SPEED
+        CUSTOM_SPEED;
+
+        /** True for 2-controller head-on collision goals measured in Joules (recipes, End Portal, Nether Portal). */
+        public boolean isCollisionGoal() {
+            return this == COLLISION_RECIPE || this == END_PORTAL || this == NETHER_PORTAL;
+        }
+
+        /** Fixed Input A item IDs for hardcoded Oritech portal collisions (empty for recipes/beams). */
+        public List<String> fixedInputAIds() {
+            return switch (this) {
+                case END_PORTAL -> List.of("minecraft:ender_pearl");
+                case NETHER_PORTAL -> List.of("minecraft:fire_charge");
+                default -> List.of();
+            };
+        }
+
+        /** Fixed Input B item IDs for hardcoded Oritech portal collisions (empty for recipes/beams). */
+        public List<String> fixedInputBIds() {
+            return fixedInputAIds();
+        }
     }
 
     public enum InjectionPlan {
@@ -71,7 +90,7 @@ public final class AcceleratorDesigner {
 
         public Request {
             goalMode = goalMode == null ? GoalMode.COLLISION_RECIPE : goalMode;
-            targetValue = Math.clamp(targetValue, 1, 50_000);
+            targetValue = Math.clamp(targetValue, 1, AcceleratorConfig.MAX_DESIGN_TARGET);
             injectionPlan = injectionPlan == null ? defaultPlan(goalMode) : injectionPlan;
             maxRampTicks = Math.max(0, maxRampTicks);
             maxLaps = Math.max(0, maxLaps);
@@ -84,10 +103,23 @@ public final class AcceleratorDesigner {
         }
 
         public static InjectionPlan defaultPlan(GoalMode mode) {
+            if (mode == null) return InjectionPlan.AUTO_DELAYED;
             return switch (mode) {
-                case BLACK_HOLE, END_PORTAL, NETHER_PORTAL -> InjectionPlan.SWITCH_EJECTOR;
-                case COLLISION_RECIPE, CUSTOM_SPEED -> InjectionPlan.AUTO_DELAYED;
+                case BLACK_HOLE -> InjectionPlan.SWITCH_EJECTOR;
+                case COLLISION_RECIPE, END_PORTAL, NETHER_PORTAL, CUSTOM_SPEED -> InjectionPlan.AUTO_DELAYED;
             };
+        }
+
+        public static Request endPortalCollider(AcceleratorConfig cfg, boolean plugAndPlay) {
+            int energy = (cfg == null ? AcceleratorConfig.DEFAULT : cfg).requiredEndPortalEnergy();
+            return new Request(GoalMode.END_PORTAL, energy, InjectionPlan.AUTO_DELAYED,
+                    0, 0, 0, 64, Priority.BALANCED, true, false, plugAndPlay);
+        }
+
+        public static Request netherPortalCollider(AcceleratorConfig cfg, boolean plugAndPlay) {
+            int energy = (cfg == null ? AcceleratorConfig.DEFAULT : cfg).requiredNetherPortalEnergy();
+            return new Request(GoalMode.NETHER_PORTAL, energy, InjectionPlan.AUTO_DELAYED,
+                    0, 0, 0, 64, Priority.BALANCED, true, false, plugAndPlay);
         }
 
         public static Request compactCollider(int targetEnergy) {
@@ -174,7 +206,8 @@ public final class AcceleratorDesigner {
         Request req = request == null ? Request.compactCollider(500) : request;
         boolean ejector = req.injectionPlan() == InjectionPlan.SWITCH_EJECTOR;
         long triggerVel = effectiveTriggerVelocity(req);
-        double reqBend = cfg.requiredBendDistanceFor((float) (triggerVel * 1.07));
+        boolean post15k = req.targetValue() > AcceleratorConfig.minSpeedForComparator(15);
+        double reqBend = cfg.requiredBendDistanceFor((float) (triggerVel * (post15k ? 1.10 : 1.07)));
         int minArmS = req.includeRedstone() ? 5 : 3;
         int extraW = redstoneExtraWidth(req);
         int extraL = redstoneExtraLength(req);
@@ -201,7 +234,8 @@ public final class AcceleratorDesigner {
                     int maxM = countTotalMotorSlots(testS, d, ejector, req.includeSensor());
                     int effectiveM = req.maxMotors() > 0 ? Math.min(req.maxMotors(), maxM) : maxM;
                     if (req.includeSensor() && req.injectionPlan() != InjectionPlan.SIMULTANEOUS) {
-                        int safeM = maxDelaySafeMotors(testS, d, triggerVel, AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS, cfg);
+                        int safeDelayWin = post15k ? 6 : AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS;
+                        int safeM = maxDelaySafeMotors(testS, d, triggerVel, safeDelayWin, cfg);
                         effectiveM = Math.max(1, Math.min(effectiveM, safeM));
                     }
                     if (effectiveM < 1) effectiveM = 1;
@@ -268,8 +302,9 @@ public final class AcceleratorDesigner {
         boolean realisticRedstone = req.includeSensor() && !simultaneous;
 
         long triggerVel = effectiveTriggerVelocity(req);
-        // Base bend requirement with 7% margin above quantized trigger velocity (exact overshoot verified by simulate)
-        double reqBend = cfg.requiredBendDistanceFor((float) (triggerVel * 1.07));
+        boolean post15k = target > AcceleratorConfig.minSpeedForComparator(15);
+        // Base bend requirement with 7% margin above quantized trigger velocity (10% above Lv.15 ceiling for repeater quantization)
+        double reqBend = cfg.requiredBendDistanceFor((float) (triggerVel * (post15k ? 1.10 : 1.07)));
         int minArmS = req.includeRedstone() ? 5 : 3;
 
         AcceleratorSimulation.InjectionMode simMode = switch (req.injectionPlan()) {
@@ -322,8 +357,9 @@ public final class AcceleratorDesigner {
                 if (motorCap < 1) motorCap = 1;
 
                 int baseDelayTicks = realisticRedstone ? AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS : 0;
+                int safeDelayWindow = post15k ? 6 : baseDelayTicks;
                 int safeDelayMotors = realisticRedstone
-                        ? maxDelaySafeMotors(s, d, triggerVel, baseDelayTicks, cfg)
+                        ? maxDelaySafeMotors(s, d, triggerVel, safeDelayWindow, cfg)
                         : motorCap;
 
                 var motorCounts = chooseMotorSamples(target, triggerVel, ringSize, d,
@@ -336,7 +372,7 @@ public final class AcceleratorDesigner {
                     AcceleratorLayout layout = buildOctagon(s, d, motors, req, cfg);
                     if (layout.width() > req.maxFootprint() || layout.length() > req.maxFootprint()) continue;
 
-                    int extraDelayTicks = computeExtraPost15kDelayTicks(layout, target);
+                    int extraDelayTicks = computeExtraPost15kDelayTicks(layout, cfg, target);
                     int simTickCap = req.maxRampTicks() > 0 ? Math.max(req.maxRampTicks() + 2_000, 12_000) : 16_000;
                     var simParams = new AcceleratorSimulation.SimParams(
                             target, simMode, AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET,
@@ -405,15 +441,36 @@ public final class AcceleratorDesigner {
                 timeMissed, req.maxRampTicks(), lapsMissed, motorsMissed, footprintMissed);
     }
 
-    private static int computeExtraPost15kDelayTicks(AcceleratorLayout layout, int target) {
-        if (target <= 15_000 || layout == null || !layout.hasRedstone()) return 0;
-        int extra = 0;
-        for (var p : layout.extraPlacements()) {
-            if ("minecraft:repeater".equals(p.blockId()) && "4".equals(p.properties().get("delay"))) {
-                extra += 8;
-            }
+    private static int computeExtraPost15kDelayTicks(AcceleratorLayout layout, AcceleratorConfig cfg, int target) {
+        if (layout == null || target <= AcceleratorConfig.minSpeedForComparator(15)) return 0;
+        if (layout.hasRedstone()) {
+            return AcceleratorSimulation.extraRepeaterDelayGameTicks(layout, target);
         }
-        return extra;
+        return AcceleratorSimulation.estimatePost15kExtraGameTicks(layout, cfg, target);
+    }
+
+    private static int estimatePost15kTotalRsTicks(int s, int effectiveD, int estMotors, int target) {
+        int lv15Min = AcceleratorConfig.minSpeedForComparator(15);
+        if (target <= lv15Min || estMotors <= 0) return 1;
+        double perim = 4.0 * Math.max(1, s - 1) + 4.0 * Math.sqrt(2.0) * effectiveD;
+        int totalNeeded = (int) Math.ceil(
+                (perim / (AcceleratorSimulation.TICK_DELTA_TIME * estMotors)) * Math.log((target * 1.04) / (double) lv15Min));
+        int rawExtra = Math.max(0, totalNeeded - AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS);
+        int extraTicks = ((rawExtra + 1) / 2) * 2;
+        return Math.max(1, 1 + extraTicks / 2);
+    }
+
+    private static int[] distributeRepeaterDelays(int totalRsTicks, int count) {
+        int n = Math.max(1, count);
+        int rem = Math.clamp(totalRsTicks, n, n * 4);
+        var delays = new int[n];
+        for (int i = 0; i < n; i++) {
+            int left = n - 1 - i;
+            int d = Math.clamp(rem - left, 1, 4);
+            delays[i] = d;
+            rem -= d;
+        }
+        return delays;
     }
 
     private static int minStraightForBend(int d, double diagLen, double reqBend, AcceleratorConfig cfg) {
@@ -523,6 +580,8 @@ public final class AcceleratorDesigner {
             }
         }
         int delayTicks = realisticRedstone ? AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS : 0;
+        boolean post15k = req.targetValue() > AcceleratorConfig.minSpeedForComparator(15);
+        int safeDelayWindow = post15k ? 6 : delayTicks;
         AcceleratorLayout bestLayout = null;
         AcceleratorSimulation.Result bestSim = null;
         int finalS = bestS;
@@ -530,14 +589,14 @@ public final class AcceleratorDesigner {
             int testS = bestS + pad;
             if (testS + 2 * bestD + extraMargin > AcceleratorLayout.MAX_DIM) break;
             int totalSlots = countTotalMotorSlots(testS, bestD, ejector, req.includeSensor());
-            int safeM = realisticRedstone ? maxDelaySafeMotors(testS, bestD, triggerVel, delayTicks, cfg) : totalSlots;
+            int safeM = realisticRedstone ? maxDelaySafeMotors(testS, bestD, triggerVel, safeDelayWindow, cfg) : totalSlots;
             int motors = req.maxRampTicks() > 0
                     ? Math.min(totalSlots, safeM)
                     : Math.min(safeM, Math.max(4, countStraightMotorSlots(testS, ejector, req.includeSensor()) / 2));
             if (req.maxMotors() > 0) motors = Math.min(motors, req.maxMotors());
             motors = Math.max(1, motors);
             var layout = buildOctagon(testS, bestD, motors, req, cfg);
-            int extraDelayTicks = computeExtraPost15kDelayTicks(layout, req.targetValue());
+            int extraDelayTicks = computeExtraPost15kDelayTicks(layout, cfg, req.targetValue());
             var sim = AcceleratorSimulation.simulate(layout, cfg,
                     new AcceleratorSimulation.SimParams(req.targetValue(), simMode,
                             AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET, false, 20_000, 0,
@@ -682,10 +741,26 @@ public final class AcceleratorDesigner {
         int zSensor = zArmStart + 1;
         // s >= 5 guarantees zArmEnd - 1 >= zSensor + 2 (zDelta >= 2)
         int maxZC2 = zArmEnd - 1;
-        int zC2 = trigLvl <= 2
-                ? Math.min(maxZC2, zSensor + 2)
-                : Math.min(maxZC2, Math.max(zSensor + 2, zSensor + trigLvl - 2));
-        int zDelta = zC2 - zSensor; // guaranteed >= 2
+
+        boolean post15k = req.targetValue() > AcceleratorConfig.minSpeedForComparator(15);
+        int estMotors = Math.max(1, Math.min(targetMotors, countTotalMotorSlots(s, effectiveD, false, true)));
+        int totalRsTicks = post15k ? estimatePost15kTotalRsTicks(s, effectiveD, estMotors, req.targetValue()) : 1;
+        int maxChain = Math.max(0, (maxZC2 - (zSensor + 2)) - 1);
+        int chainLen = post15k ? Math.min(maxChain, Math.max(1, (totalRsTicks + 3) / 4) - 1) : 0;
+        int[] repDelays = distributeRepeaterDelays(totalRsTicks, chainLen + 1);
+
+        int zFilter;
+        int zC2;
+        if (chainLen >= 1) {
+            zFilter = Math.min(maxZC2 - chainLen - 1, Math.max(zSensor + 2, zSensor + trigLvl - 2));
+            zC2 = zFilter + chainLen + 1;
+        } else {
+            zC2 = trigLvl <= 2
+                    ? Math.min(maxZC2, zSensor + 2)
+                    : Math.min(maxZC2, Math.max(zSensor + 2, zSensor + trigLvl - 2));
+            zFilter = zC2;
+        }
+        int zDelta = zFilter - zSensor; // guaranteed >= 2
 
         // Compute exact West margin width needed for chordless N-dust filter (or N<=2 path)
         int shift;
@@ -696,8 +771,9 @@ public final class AcceleratorDesigner {
         } else {
             int rem = trigLvl - (zDelta + 2);
             if (rem < 0) {
-                // Shouldn't happen because zC2 <= zSensor + trigLvl - 2, unless trigLvl == 3 & zDelta == 2 (rem = -1)
-                zC2 = zSensor + 1;
+                // Shouldn't happen because zFilter <= zSensor + trigLvl - 2, unless trigLvl == 3 & zDelta == 2 (rem = -1)
+                zFilter = zSensor + 1;
+                zC2 = chainLen >= 1 ? zFilter + chainLen + 1 : zFilter;
                 zDelta = 1;
                 rem = trigLvl - (zDelta + 2); // 0
             }
@@ -767,43 +843,52 @@ public final class AcceleratorDesigner {
             extras.add(new ReactorLayout.Placement(xLeft - 2, 1, zC2, "minecraft:repeater",
                     Map.of("facing", "west", "delay", "1")));
         } else {
-            // Exact N-block chordless '[' path from (xStart, 0, zSensor) to (xEnd, 1, zC2)
+            // Exact N-block chordless '[' path from (xStart, 0, zSensor) to (xEnd, zFilter)
             // Leg A: West along z = zSensor from xStart down to xWest = 0
             for (int x = xStart; x >= 0; x--) {
                 extras.add(new ReactorLayout.Placement(x, 0, zSensor, "minecraft:redstone_wire"));
             }
-            // Leg B: South along x = 0 from zSensor + 1 to zC2
-            for (int z = zSensor + 1; z <= zC2; z++) {
-                boolean isLast = (z == zC2 && xEnd == 0);
-                if (isLast) {
-                    extras.add(new ReactorLayout.Placement(0, 0, zC2, "minecraft:smooth_stone"));
-                    extras.add(new ReactorLayout.Placement(0, 1, zC2, "minecraft:redstone_wire"));
+            // Leg B: South along x = 0 from zSensor + 1 to zFilter
+            for (int z = zSensor + 1; z <= zFilter; z++) {
+                boolean climbLast = (chainLen == 0 && z == zFilter && xEnd == 0);
+                if (climbLast) {
+                    extras.add(new ReactorLayout.Placement(0, 0, zFilter, "minecraft:smooth_stone"));
+                    extras.add(new ReactorLayout.Placement(0, 1, zFilter, "minecraft:redstone_wire"));
                 } else {
                     extras.add(new ReactorLayout.Placement(0, 0, z, "minecraft:redstone_wire"));
                 }
             }
-            // Leg C: East along z = zC2 from x = 1 to xEnd (last dust climbs onto smooth_stone at y = 1)
+            // Leg C: East along z = zFilter from x = 1 to xEnd
             for (int x = 1; x <= xEnd; x++) {
-                boolean isLast = (x == xEnd);
-                if (isLast) {
-                    extras.add(new ReactorLayout.Placement(x, 0, zC2, "minecraft:smooth_stone"));
-                    extras.add(new ReactorLayout.Placement(x, 1, zC2, "minecraft:redstone_wire"));
+                boolean climbLast = (chainLen == 0 && x == xEnd);
+                if (climbLast) {
+                    extras.add(new ReactorLayout.Placement(x, 0, zFilter, "minecraft:smooth_stone"));
+                    extras.add(new ReactorLayout.Placement(x, 1, zFilter, "minecraft:redstone_wire"));
                 } else {
-                    extras.add(new ReactorLayout.Placement(x, 0, zC2, "minecraft:redstone_wire"));
+                    extras.add(new ReactorLayout.Placement(x, 0, zFilter, "minecraft:redstone_wire"));
                 }
             }
-            // Parity-matched 1-Repeater termination directly powering C2's Dropper at (xLeft - 1, 1, zC2)
-            int repDelay = req.targetValue() > 15_000 ? 4 : 1;
+            // Optional post-Lv.15 delay repeater bank along x = xEnd (>= 3 blocks clear of xLeft!)
+            if (chainLen >= 1) {
+                for (int i = 0; i < chainLen; i++) {
+                    extras.add(new ReactorLayout.Placement(xEnd, 0, zFilter + 1 + i, "minecraft:repeater",
+                            Map.of("facing", "north", "delay", Integer.toString(repDelays[i]))));
+                }
+                extras.add(new ReactorLayout.Placement(xEnd, 0, zC2, "minecraft:smooth_stone"));
+                extras.add(new ReactorLayout.Placement(xEnd, 1, zC2, "minecraft:redstone_wire"));
+            }
+            // Parity-matched termination Repeater directly powering C2's Dropper at (xLeft - 1, 1, zC2)
+            int termDelay = repDelays[chainLen];
             if (shift == 1) {
                 // Repeater at (xLeft - 2, 1, zC2) points EAST directly into C2 Dropper (xLeft - 1, 1, zC2)
                 extras.add(new ReactorLayout.Placement(xLeft - 2, 0, zC2, "minecraft:smooth_stone"));
                 extras.add(new ReactorLayout.Placement(xLeft - 2, 1, zC2, "minecraft:repeater",
-                        Map.of("facing", "west", "delay", Integer.toString(repDelay))));
+                        Map.of("facing", "west", "delay", Integer.toString(termDelay))));
             } else {
                 // Repeater at (xLeft - 3, 1, zC2) strongly powers smooth_stone at (xLeft - 2, 1, zC2) -> C2 Dropper!
                 extras.add(new ReactorLayout.Placement(xLeft - 3, 0, zC2, "minecraft:smooth_stone"));
                 extras.add(new ReactorLayout.Placement(xLeft - 3, 1, zC2, "minecraft:repeater",
-                        Map.of("facing", "west", "delay", Integer.toString(repDelay))));
+                        Map.of("facing", "west", "delay", Integer.toString(termDelay))));
                 extras.add(new ReactorLayout.Placement(xLeft - 2, 0, zC2, "minecraft:smooth_stone"));
                 extras.add(new ReactorLayout.Placement(xLeft - 2, 1, zC2, "minecraft:smooth_stone"));
             }
@@ -826,17 +911,36 @@ public final class AcceleratorDesigner {
         int zArmEnd = zTop + effectiveD + s - 1;
 
         int xSw = xArmEnd;
-        int xSensor = trigLvl <= 2
-                ? Math.max(xArmStart + 1, xSw - 2)
-                : Math.max(xArmStart + 1, xSw - Math.max(2, trigLvl - 1));
-        int xDelta = xSw - xSensor;
+        boolean post15k = req.targetValue() > AcceleratorConfig.minSpeedForComparator(15);
+        int estMotors = Math.max(1, Math.min(targetMotors, countTotalMotorSlots(s, effectiveD, true, true)));
+        int totalRsTicks = post15k ? estimatePost15kTotalRsTicks(s, effectiveD, estMotors, req.targetValue()) : 1;
+        int maxChain = Math.min(12, Math.max(0, s - 3));
+        int chainLen = post15k ? Math.min(maxChain, Math.max(1, (totalRsTicks + 3) / 4) - 1) : 0;
+        int[] repDelays = distributeRepeaterDelays(totalRsTicks, chainLen + 1);
 
+        int xSensor;
+        int xDelta;
         int shift;
         int kSouth;
         if (trigLvl <= 2) {
+            xSensor = Math.max(xArmStart + 1, xSw - 2);
+            xDelta = xSw - xSensor;
             shift = 1;
             kSouth = 1;
+        } else if (chainLen >= 1) {
+            xSensor = Math.max(xArmStart + 1, xSw - Math.max(2, 14 - chainLen));
+            xDelta = xSw - xSensor;
+            int rem = trigLvl - (xDelta + chainLen);
+            if (rem < 1) {
+                chainLen = Math.max(0, trigLvl - xDelta - 1);
+                repDelays = distributeRepeaterDelays(totalRsTicks, chainLen + 1);
+                rem = trigLvl - (xDelta + chainLen);
+            }
+            shift = (rem % 2 == 1) ? 1 : 2;
+            kSouth = Math.max(0, (trigLvl - (xDelta + chainLen + shift)) / 2);
         } else {
+            xSensor = Math.max(xArmStart + 1, xSw - Math.max(2, trigLvl - 1));
+            xDelta = xSw - xSensor;
             int rem = trigLvl - (xDelta + 1);
             if (rem <= 0) {
                 // Direct straight East line of exact N dust along z = zBot + 2
@@ -849,7 +953,7 @@ public final class AcceleratorDesigner {
                 kSouth = Math.max(0, (trigLvl - (xDelta + shift)) / 2);
             }
         }
-        int zEnd = zBot + 1 + shift;
+        int zEnd = zBot + 1 + shift + chainLen;
         int zSouth = zEnd + kSouth;
         int w = ringSize;
         int l = Math.max(ringSize + 1, zSouth + 1);
@@ -883,7 +987,7 @@ public final class AcceleratorDesigner {
         extras.add(new ReactorLayout.Placement(xSensor, 0, zBot + 1, "minecraft:comparator",
                 Map.of("facing", "north", "mode", "compare")));
 
-        int repDelay = req.targetValue() > 15_000 ? 4 : 1;
+        int termDelay = repDelays[chainLen];
         if (trigLvl <= 2) {
             extras.add(new ReactorLayout.Placement(xSensor, 0, zBot + 2, "minecraft:redstone_wire"));
             int repZ = zBot + 3;
@@ -903,7 +1007,7 @@ public final class AcceleratorDesigner {
                 extras.add(new ReactorLayout.Placement(xSw, 0, z, "minecraft:redstone_wire"));
             }
             extras.add(new ReactorLayout.Placement(xSw, 0, zBot + 1, "minecraft:repeater",
-                    Map.of("facing", "south", "delay", Integer.toString(repDelay))));
+                    Map.of("facing", "south", "delay", Integer.toString(termDelay))));
         } else {
             // Exact N-block chordless '[' path along South channel z >= zBot + 2
             // Leg A: South from zBot + 2 down to zSouth
@@ -918,15 +1022,20 @@ public final class AcceleratorDesigner {
             for (int z = zSouth - 1; z >= zEnd; z--) {
                 extras.add(new ReactorLayout.Placement(xSw, 0, z, "minecraft:redstone_wire"));
             }
+            // Optional post-Lv.15 delay repeaters heading North along x = xSw from zEnd - 1 up to zBot + 1 + shift
+            for (int i = 0; i < chainLen; i++) {
+                extras.add(new ReactorLayout.Placement(xSw, 0, zEnd - 1 - i, "minecraft:repeater",
+                        Map.of("facing", "south", "delay", Integer.toString(repDelays[i]))));
+            }
             if (shift == 1) {
                 // Repeater at (xSw, 0, zBot + 1) points NORTH directly into SWITCH_RING at (xSw, 0, zBot)
                 extras.add(new ReactorLayout.Placement(xSw, 0, zBot + 1, "minecraft:repeater",
-                        Map.of("facing", "south", "delay", Integer.toString(repDelay))));
+                        Map.of("facing", "south", "delay", Integer.toString(termDelay))));
             } else {
                 // Repeater at (xSw, 0, zBot + 2) strongly powers smooth_stone at (xSw, 0, zBot + 1) -> SWITCH_RING!
                 extras.add(new ReactorLayout.Placement(xSw, 0, zBot + 1, "minecraft:smooth_stone"));
                 extras.add(new ReactorLayout.Placement(xSw, 0, zBot + 2, "minecraft:repeater",
-                        Map.of("facing", "south", "delay", Integer.toString(repDelay))));
+                        Map.of("facing", "south", "delay", Integer.toString(termDelay))));
             }
         }
 

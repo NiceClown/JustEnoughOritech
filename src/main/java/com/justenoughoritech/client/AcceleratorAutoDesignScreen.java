@@ -238,10 +238,13 @@ public final class AcceleratorAutoDesignScreen extends Screen {
             goalMode = sc.mode();
             speedDraft = Integer.toString(sc.speedMetersPerSec());
             if (speedBox != null) speedBox.setValue(speedDraft);
-            if (sc.mode() == AcceleratorDesigner.GoalMode.NETHER_PORTAL
-                    || sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL
-                    || sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+            if (sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
                 injectionPlan = AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR;
+            } else if (sc.mode() == AcceleratorDesigner.GoalMode.NETHER_PORTAL
+                    || sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL) {
+                if (injectionPlan == AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR) {
+                    injectionPlan = AcceleratorDesigner.InjectionPlan.AUTO_DELAYED;
+                }
             }
         }
         refreshButtons();
@@ -249,8 +252,11 @@ public final class AcceleratorAutoDesignScreen extends Screen {
 
     private void cycleGoal() {
         var vals = AcceleratorDesigner.GoalMode.values();
-        goalMode = vals[(goalMode.ordinal() + 1) % vals.length];
         AcceleratorConfig cfg = ClientRuntimeConfig.acceleratorConfig();
+        for (int tries = 0; tries < vals.length; tries++) {
+            goalMode = vals[(goalMode.ordinal() + 1) % vals.length];
+            if (cfg.isSpecialGoalEnabled(goalMode)) break;
+        }
         switch (goalMode) {
             case COLLISION_RECIPE -> {
                 var r = currentRecipe();
@@ -263,17 +269,21 @@ public final class AcceleratorAutoDesignScreen extends Screen {
                 }
             }
             case NETHER_PORTAL -> {
-                speedDraft = Integer.toString(cfg.netherPortalSpeed());
+                speedDraft = Integer.toString(cfg.requiredNetherPortalEnergy());
                 speedBox.setValue(speedDraft);
-                injectionPlan = AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR;
+                if (injectionPlan == AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR) {
+                    injectionPlan = AcceleratorDesigner.InjectionPlan.AUTO_DELAYED;
+                }
             }
             case END_PORTAL -> {
-                speedDraft = Integer.toString(cfg.endPortalSpeed());
+                speedDraft = Integer.toString(cfg.requiredEndPortalEnergy());
                 speedBox.setValue(speedDraft);
-                injectionPlan = AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR;
+                if (injectionPlan == AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR) {
+                    injectionPlan = AcceleratorDesigner.InjectionPlan.AUTO_DELAYED;
+                }
             }
             case BLACK_HOLE -> {
-                speedDraft = Integer.toString(cfg.blackHoleSpeed());
+                speedDraft = Integer.toString(cfg.requiredBlackHoleSpeed());
                 speedBox.setValue(speedDraft);
                 injectionPlan = AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR;
             }
@@ -385,7 +395,7 @@ public final class AcceleratorAutoDesignScreen extends Screen {
 
     private void submit() {
         int speed = parseInt(speedBox, -1);
-        if (speed < 1 || speed > 50_000) {
+        if (speed < 1 || speed > AcceleratorConfig.MAX_DESIGN_TARGET) {
             errorText = tr("accel.auto.err_speed");
             return;
         }
@@ -486,14 +496,15 @@ public final class AcceleratorAutoDesignScreen extends Screen {
         int bx = left + 146, by = top + 31, bw = 202;
         var recipe = currentRecipe();
         if (goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE && recipe != null) {
+            String countSuffix = recipe.outputCount() > 1 ? " ×" + recipe.outputCount() : "";
             Identifier outId = Identifier.tryParse(recipe.outputId());
             if (outId != null && BuiltInRegistries.ITEM.containsKey(outId)) {
                 var stack = new ItemStack(BuiltInRegistries.ITEM.getValue(outId));
                 g.fakeItem(stack, bx + 3, by + 1);
-                text.line(g, font, Component.literal(stack.getHoverName().getString() + " (" + recipe.energyJoules() + " J)"),
+                text.line(g, font, Component.literal(stack.getHoverName().getString() + countSuffix + " (" + recipe.energyJoules() + " J)"),
                         bx + 22, by + 5, bw - 36, OritechTheme.TEXT_LIGHT, false);
             } else {
-                text.line(g, font, Component.literal(recipe.outputId() + " (" + recipe.energyJoules() + " J)"),
+                text.line(g, font, Component.literal(recipe.outputId() + countSuffix + " (" + recipe.energyJoules() + " J)"),
                         bx + 6, by + 5, bw - 20, OritechTheme.TEXT_LIGHT, false);
             }
         } else {
@@ -507,7 +518,8 @@ public final class AcceleratorAutoDesignScreen extends Screen {
             var icon = AcceleratorTargetPickerScreen.resolveIcon(iconId);
             if (!icon.isEmpty()) g.fakeItem(icon, bx + 3, by + 1);
             int spd = Math.max(1, parseInt(speedDraft, WB.effectiveTargetSpeed()));
-            text.line(g, font, Component.literal(goalLabel().getString() + " (" + spd + " " + tr("accel.unit.ms").getString() + ")"),
+            String unit = goalMode.isCollisionGoal() ? "J" : tr("accel.unit.ms").getString();
+            text.line(g, font, Component.literal(goalLabel().getString() + " (" + spd + " " + unit + ")"),
                     bx + 22, by + 5, bw - 36, OritechTheme.CYAN_BRIGHT, false);
         }
         text.line(g, font, Component.literal("▾"), bx + bw - 11, by + 5, 9, OritechTheme.ORANGE_BRIGHT, false);

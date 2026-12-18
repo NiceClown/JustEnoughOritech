@@ -34,18 +34,24 @@ final class AcceleratorTargetPickerTest {
                     outId, 1, title, rec.inputAIds(), rec.inputBIds(), joules, true, searchKey
             ));
         }
-        rows.add(special(AcceleratorDesigner.GoalMode.NETHER_PORTAL, 5000, "Nether Portal"));
-        rows.add(special(AcceleratorDesigner.GoalMode.END_PORTAL, 10000, "End Portal"));
-        rows.add(special(AcceleratorDesigner.GoalMode.BLACK_HOLE, 15000, "Black Hole"));
-        rows.add(special(AcceleratorDesigner.GoalMode.CUSTOM_SPEED, 2500, "Custom Speed"));
+        rows.add(special(AcceleratorDesigner.GoalMode.NETHER_PORTAL, 5001, "Nether Portal",
+                List.of("minecraft:fire_charge"), true));
+        rows.add(special(AcceleratorDesigner.GoalMode.END_PORTAL, 10001, "End Portal",
+                List.of("minecraft:ender_pearl"), true));
+        rows.add(special(AcceleratorDesigner.GoalMode.BLACK_HOLE, 15001, "Black Hole",
+                List.of(), false));
+        rows.add(special(AcceleratorDesigner.GoalMode.CUSTOM_SPEED, 2500, "Custom Speed",
+                List.of(), false));
         return rows;
     }
 
-    private static AcceleratorTargetPickerScreen.RowData special(AcceleratorDesigner.GoalMode mode, int spd, String title) {
+    private static AcceleratorTargetPickerScreen.RowData special(
+            AcceleratorDesigner.GoalMode mode, int spd, String title, List<String> fixedInputs, boolean isJoules) {
+        String inKey = String.join(" ", fixedInputs);
         return new AcceleratorTargetPickerScreen.RowData(
                 new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(mode, spd),
-                "minecraft:obsidian", 1, title, List.of(), List.of(), spd, false,
-                (title + " " + mode.name() + " " + spd + " m/s portal special").toLowerCase()
+                "minecraft:obsidian", 1, title, fixedInputs, fixedInputs, spd, isJoules,
+                (title + " " + mode.name() + " " + inKey + " " + spd + (isJoules ? " j" : " m/s") + " portal special").toLowerCase()
         );
     }
 
@@ -69,9 +75,14 @@ final class AcceleratorTargetPickerTest {
         assertEquals(1, fluxite77.size());
         assertEquals("oritech:custom_alloy_77", fluxite77.getFirst().outputId());
 
-        // Filter by portal special target
+        // Filter by portal special target & portal ingredient search
         var portals = AcceleratorTargetPickerScreen.filterRows(rows, "portal", false);
         assertEquals(4, portals.size());
         assertTrue(AcceleratorTargetPickerScreen.filterRows(rows, "portal", true).isEmpty());
+
+        var enderPearlPortal = AcceleratorTargetPickerScreen.filterRows(rows, "ender_pearl", false);
+        assertEquals(1, enderPearlPortal.size());
+        assertTrue(enderPearlPortal.getFirst().isJoules());
+        assertEquals(List.of("minecraft:ender_pearl"), enderPearlPortal.getFirst().inputAIds());
     }
 }

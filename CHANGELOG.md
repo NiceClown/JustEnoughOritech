@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.1 — Unified Simulator UI, Guided Simple Mode, Interactive 3D Labels & Portal/Modpack Fixes
+
+Just Enough Oritech by **NiceClown**.
+
+Version **1.1.1** unifies the Nuclear Reactor and Particle Accelerator JEI simulators into a single consistent **`516×232`** studio interface, introduces a guided **Simple Mode** (default) with interactive clickable 3D callout labels (`C1`, `C2`, `S`, `SW`, `X`), smooth camera flights, a step-by-step **"How to start"** walkthrough, and inline layout presets (`Balanced`, `Compact`, `Fast`, `Low cost`), fixes Oritech's **End Portal** and **Nether Portal** presets to match Oritech's exact `ParticleAcceleratorBlockEntity` head-on collision bytecode, clarifies **Black Hole** active-portal aiming & explosion safety, and hardens **custom modpack / KubeJS / datapack** recipe support up to `100,000 J` (including calibrated post-`Lv. 15` delay repeater banks above the Speed Sensor's `15,001 m/s` ceiling).
+
+- **Unified Simulator Frame & Consistent Controls (`SimulatorFrame`, `SimulatorWidget`, `AcceleratorSimulatorWidget`)**:
+  - Reactor, Simple Accelerator, and Advanced Accelerator now share the exact same `516×232` outer frame, header bar, version/compatibility badge, top-right navigation buttons, and integrated Blueprint column (`Write Blueprint`, world projection controls, and Creative mode hint) so switching between editors never shifts panels.
+  - Moved Reactor **Copy** / **Paste** cleanly into the top header bar, aligned symmetry above the 3D preview, and placed layer/port counters directly above their steppers.
+  - Added a unified target progress meter bar (`Collision / Speed vs Target`) shared between Simple and Advanced modes (with hover outcome details), a zoom readout button above the Advanced 3D preview that doubles as a camera reset, and draggable scrollbar + hover block-name tooltips in the materials lists.
+
+- **Guided Simple Mode, Interactive 3D Callout Labels & Camera Navigation (`AcceleratorTour`, `AcceleratorSimulatorWidget`, `AssemblyPreview`, `AcceleratorWorkbench`, `ClientPreferences`, `JEIPlugin`)**:
+  - Spacious 2-panel **Simple Mode** is now the default Accelerator view in JEI: panoramic 3D model on the left (`264×157`) with toggleable **`Labels`** (`C1`, `C2`, `S`, `SW`, `X`) projected directly from the 3D frame and **`Show all`** camera reset, paired on the right with an untruncated Target Picker, interactive recipe formula strip (`[Input A] C1 + [Input B] C2 → [Output]` — LMB zooms the 3D camera onto the matching component, RMB opens JEI recipes), unified energy/speed progress bar, and expandable 8-row **`Materials`** list.
+  - Added an interactive **"How to start"** guided walkthrough right inside Simple Mode that steps through motor power, item loading, redstone timing/portal warnings, launch button, and output collection (`C1`/`C2` controllers & hoppers underneath) while smoothly flying the 3D camera (`300ms` ease) to each component.
+  - Added an inline **`Settings`** drawer in Simple Mode (`Balanced`, `Compact`, `Fast`, `Low cost` layout presets, 1-click **`Auto` / `Manual`** Plug-and-Play Auto-Redstone toggle — ON by default on fresh profiles — and direct access to **`Redstone guide`**). Fixed Simple Mode `Custom Speed` targets to build `Switch-Ring` exit layouts matching the single-input formula.
+  - Upgraded **Advanced Mode** with the same clickable 3D & 2D minimap callout labels (anti-overlap placement; clicking a minimap label flies the 3D camera without painting blocks), **`Fit` / `C1` / `C2` / `S` / `SW` / `X`** quick-focus bar with automatic disabled state for unavailable points, and a persistent **`Advanced` / `‹ Simple`** header toggle (`ClientPreferences`).
+
+- **End Portal & Nether Portal Head-On Collisions (`AcceleratorConfig`, `AcceleratorDesigner`, `AcceleratorWorkbench`, `AcceleratorTargetPickerScreen`, `AcceleratorAutoDesignScreen`, `AcceleratorRedstoneScreen`)**:
+  - Switched `END_PORTAL` and `NETHER_PORTAL` from `Switch-Ring Exit Beam` (`SINGLE_BEAM_SWITCH`) to **2-controller head-on collisions (`AUTO_DELAYED` / `DELAYED_COLLIDER`)** measured in **`J`**, displaying **`Ender Pearl + Ender Pearl`** and **`Fire Charge + Fire Charge`** input icons in the Target Picker, main Target hover tooltip, and Redstone Setup Assistant.
+  - Enforced Oritech's strict `>` threshold checks (`collisionEnergy > endPortalRequiredSpeed`, `collisionEnergy > netherPortalRequiredSpeed`, `particleSpeed > blackHoleRequiredSpeed`), automatically targeting `threshold + 1` (e.g., `10,001 J` default End Portal and **`15,001 J` (`Lv. 15`) in FTB Evolution 2** where `endPortalRequiredSpeed = 15000`, preventing `10,000 J` / `Lv. 14` under-energy collisions).
+  - Replaced output-hopper instructions on portal goals with explicit in-ring portal spawn & block-conversion warnings (`~8`-block End Stone/Chorus radius for End Portal, `~12`-block Netherrack/Fire radius for Nether Portal).
+- **Black Hole Active-Portal Guidance**:
+  - Updated Target Picker, main tooltip, and Redstone Assistant for `BLACK_HOLE` (`> 15,000 m/s` -> `15,001+ m/s`, `Switch Ring`) to clearly state that the exiting beam must hit an **active (lit) Nether or End Portal block** (unlit frames do not trigger) placed `12+` blocks outside `SW` due to the power-10 explosion.
+- **Full Custom Modpack & High-Energy (`> 15,001 J` .. `100,000 J`) Recipe Support (`ServerConfigReader`, `AcceleratorSimulation`, `AcceleratorDesigner`, `AcceleratorRedstoneGuide`, `AcceleratorWorkbench`)**:
+  - Fixed `AcceleratorSimulation` quantized Comparator mode to trigger honestly at Oritech's `Lv. 15` hardware ceiling (`15,001 m/s`) instead of pretending the sensor waited for `> 15,001 J` targets, and added calibrated **post-filter delay repeater chains** in Plug-and-Play Auto-Redstone (plus exact `4`-tick repeater counts in the Redstone Assistant) so custom modpack recipes from `15,002 J` up to `100,000 J` work out of the box without derailing.
+  - Hardened `ServerConfigReader.extractCollisionRecipes` against malformed recipes (`itemInputs.size() != 2`, non-empty `fluidInput`, or throwing third-party custom ingredients/unbound tags), relaxed `AcceleratorConfig.isValid()` to accept valid `0` Oritech config bounds, omitted `Integer.MAX_VALUE`-disabled special goals cleanly, preserved active custom `selectedRecipeId` across live `/reload`, and displayed `×N` output counts on multi-output custom recipes.
+  - Preserved NeoForge network protocol `"1.1.0"` for seamless compatibility with `1.1.0` servers (e.g., `FTB Evolution 2`).
+
 ## 1.1.0 — Particle Accelerator Simulator, Plug-and-Play Auto-Redstone, Redstone Assistant & Universal Verification
 
 Just Enough Oritech by **NiceClown**.

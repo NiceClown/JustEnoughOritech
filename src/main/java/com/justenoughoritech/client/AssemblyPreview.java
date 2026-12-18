@@ -221,6 +221,14 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         return lerpRgb(0xFF7814, 0xFF1E2D, Math.min(1f, (t - 0.85f) / 0.15f));
     }
 
+    static boolean shouldSkipHeatmapShellCap(boolean heatmap3d, int blockY, int coreHeight) {
+        return heatmap3d && blockY > coreHeight;
+    }
+
+    static boolean isCriticalHotspot(int heat, int maxHeat) {
+        return maxHeat > 0 && (long) heat * 100L >= (long) maxHeat * 65L;
+    }
+
     private static int lerpRgb(int c0, int c1, float t) {
         float k = Math.clamp(t, 0f, 1f);
         int r0 = (c0 >> 16) & 255, g0 = (c0 >> 8) & 255, b0 = c0 & 255;
@@ -265,11 +273,11 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                 x, y, width, height, beamOverlay);
     }
 
-    static void drawAccelerator(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+    static State drawAccelerator(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
                                 int dimWidth, int dimLength, Quaternionf orientation, float zoom,
                                 float panX, float panZ,
                                 int x, int y, int width, int height, BeamOverlay beamOverlay) {
-        draw(graphics, blocks, dimWidth, 1, dimLength, -1, null, null,
+        return draw(graphics, blocks, dimWidth, 1, dimLength, -1, null, null,
                 orientation, zoom, panX, panZ, x, y, width, height, false, false, beamOverlay);
     }
 
@@ -282,7 +290,7 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                 orientation, zoom, 0f, 0f, x, y, width, height, heatmap3d, reactorShell, beamOverlay);
     }
 
-    private static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
+    private static State draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
                              int dimWidth, int dimHeight, int dimLength, int layer, ReactorSimulation simulation,
                              EditArea editArea, Quaternionf orientation, float zoom,
                              float panX, float panZ,
@@ -295,7 +303,7 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         int bottom = Math.round(pose.m11() * (y + height) + pose.m21());
         var scissor = graphics.peekScissorStack();
         var bounds = PictureInPictureRenderState.getBounds(left, top, right, bottom, scissor);
-        if (bounds == null) return;
+        if (bounds == null) return null;
 
         var rotCopy = orientation == null
                 ? (reactorShell ? defaultOrientation() : defaultAcceleratorOrientation())
@@ -367,12 +375,14 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
 
         float clampedZoom = reactorShell ? clampZoom(zoom) : clampAcceleratorZoom(zoom);
         float scale = baseScale * clampedZoom;
-        if (scale <= 0) return;
+        if (scale <= 0) return null;
         int maxHeat = Math.max(1, ClientRuntimeConfig.config().maxHeat());
         graphics.nextStratum();
-        graphics.submitPictureInPictureRenderState(new State(left, top, right, bottom, scale, scissor, bounds,
+        var state = new State(left, top, right, bottom, scale, scissor, bounds,
                 blocks, dimWidth, dimHeight, dimLength, layer, rotCopy, simulation, maxHeat, editArea, heatmap3d,
-                reactorShell, cx, cy, cz, minX, maxX, minZ, maxZ, beamOverlay));
+                reactorShell, cx, cy, cz, minX, maxX, minZ, maxZ, beamOverlay);
+        graphics.submitPictureInPictureRenderState(state);
+        return state;
     }
 
     static void draw(GuiGraphicsExtractor graphics, List<ReactorLayout.Placement> blocks,
@@ -416,7 +426,9 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                 ? Math.max(2, (int) Math.ceil(Math.sqrt(state.blocks().size() / 4_000.0)))
                 : 1;
         var heatBoxes = state.heatmap3d() && simulation != null ? new java.util.ArrayList<int[]>() : null;
+        var hotspotOutlines = state.heatmap3d() && simulation != null ? new java.util.ArrayList<int[]>() : null;
         for (var block : state.blocks()) {
+            if (shouldSkipHeatmapShellCap(state.heatmap3d(), block.y(), state.height())) continue;
             if (stride > 1 && ReactorLayout.WALL.equals(block.blockId()) && !isEdge(block, state)) {
                 if ((block.x() % stride != 0 && block.x() != 0 && block.x() != state.width() + 1)
                         || (block.y() % stride != 0 && block.y() != 0 && block.y() != state.height() + 1)
@@ -451,7 +463,15 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
                     int b = ((heatColor & 255) * 3 + 255) / 4;
                     thermalTint = 0xFF000000 | (r << 16) | (g << 8) | b;
                     if (heatBoxes != null && cell.part.kind() != ReactorParts.Kind.EMPTY) {
-                        heatBoxes.add(new int[]{ block.x(), block.y(), block.z(), heatColor });
+                        if (state.maxHeat() > 0 && (long) cell.heat * 100L >= (long) state.maxHeat() * 30L) {
+                            heatBoxes.add(new int[]{ block.x(), block.y(), block.z(), heatColor });
+                        }
+                        if (isCriticalHotspot(cell.heat, state.maxHeat())) {
+                            hotspotOutlines.add(new int[]{
+                                    block.x(), block.y(), block.z(),
+                                    (long) cell.heat * 100L >= (long) state.maxHeat() * 90L ? 0xFFFF2436 : 0xFFFF9A18
+                            });
+                        }
                     }
                 }
             }
@@ -481,6 +501,9 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         if (heatBoxes != null && !heatBoxes.isEmpty()) {
             bufferSource.endBatch(renderType);
             drawHeatGlowBoxes(pose.last().pose(), heatBoxes);
+        }
+        if (hotspotOutlines != null && !hotspotOutlines.isEmpty()) {
+            drawCriticalHotspotOutlines(pose.last(), state, hotspotOutlines);
         }
         if (!state.reactorShell() && state.beamOverlay() != null) {
             bufferSource.endBatch(renderType);
@@ -677,12 +700,56 @@ final class AssemblyPreview extends PictureInPictureRenderer<AssemblyPreview.Sta
         out.addVertex(mat, x3, y3, z3).setColor(color);
     }
 
-    private void drawEditArea(PoseStack.Pose pose, State state) {
+    private void drawCriticalHotspotOutlines(PoseStack.Pose pose, State state, List<int[]> boxes) {
+        float thickness = previewLineThickness(state);
+        var out = bufferSource.getBuffer(EDIT_OUTLINE);
+        for (int[] box : boxes) {
+            drawCubeOutline(out, pose, box[0] - 0.02f, box[1] - 0.02f, box[2] - 0.02f,
+                    box[0] + 1.02f, box[1] + 1.02f, box[2] + 1.02f, 0xFF14080A, 2.75f * thickness);
+        }
+        for (int[] box : boxes) {
+            drawCubeOutline(out, pose, box[0] - 0.02f, box[1] - 0.02f, box[2] - 0.02f,
+                    box[0] + 1.02f, box[1] + 1.02f, box[2] + 1.02f, box[3], 1.75f * thickness);
+        }
+        bufferSource.endBatch(EDIT_OUTLINE);
+    }
+
+    private static void drawCubeOutline(VertexConsumer out, PoseStack.Pose pose,
+                                        float x0, float y0, float z0, float x1, float y1, float z1,
+                                        int color, float thickness) {
+        cubeEdge(out, pose, x0, y0, z0, x1, y0, z0, color, thickness, 1f, 0f, 0f);
+        cubeEdge(out, pose, x0, y0, z1, x1, y0, z1, color, thickness, 1f, 0f, 0f);
+        cubeEdge(out, pose, x0, y1, z0, x1, y1, z0, color, thickness, 1f, 0f, 0f);
+        cubeEdge(out, pose, x0, y1, z1, x1, y1, z1, color, thickness, 1f, 0f, 0f);
+
+        cubeEdge(out, pose, x0, y0, z0, x0, y1, z0, color, thickness, 0f, 1f, 0f);
+        cubeEdge(out, pose, x1, y0, z0, x1, y1, z0, color, thickness, 0f, 1f, 0f);
+        cubeEdge(out, pose, x0, y0, z1, x0, y1, z1, color, thickness, 0f, 1f, 0f);
+        cubeEdge(out, pose, x1, y0, z1, x1, y1, z1, color, thickness, 0f, 1f, 0f);
+
+        cubeEdge(out, pose, x0, y0, z0, x0, y0, z1, color, thickness, 0f, 0f, 1f);
+        cubeEdge(out, pose, x1, y0, z0, x1, y0, z1, color, thickness, 0f, 0f, 1f);
+        cubeEdge(out, pose, x0, y1, z0, x0, y1, z1, color, thickness, 0f, 0f, 1f);
+        cubeEdge(out, pose, x1, y1, z0, x1, y1, z1, color, thickness, 0f, 0f, 1f);
+    }
+
+    private static void cubeEdge(VertexConsumer out, PoseStack.Pose pose,
+                                 float x0, float y0, float z0, float x1, float y1, float z1,
+                                 int color, float thickness, float nx, float ny, float nz) {
+        out.addVertex(pose, x0, y0, z0).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(thickness);
+        out.addVertex(pose, x1, y1, z1).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(thickness);
+    }
+
+    private static float previewLineThickness(State state) {
         var window = Minecraft.getInstance().getWindow();
         // The line shader gets the main framebuffer size, while this preview uses a smaller target.
         float widthRatio = (float) window.getGuiScaledWidth() / (state.x1() - state.x0());
         float heightRatio = (float) window.getGuiScaledHeight() / (state.y1() - state.y0());
-        float thickness = window.getGuiScale() * Math.max(widthRatio, heightRatio);
+        return window.getGuiScale() * Math.max(widthRatio, heightRatio);
+    }
+
+    private void drawEditArea(PoseStack.Pose pose, State state) {
+        float thickness = previewLineThickness(state);
         var out = bufferSource.getBuffer(EDIT_OUTLINE);
         outline(out, pose, state.editArea(), 0xFF11271B, 2.75f * thickness);
         outline(out, pose, state.editArea(), 0xFF62FF72, 1.75f * thickness);

@@ -14,6 +14,8 @@ public record AcceleratorConfig(
         int blackHoleTachyonEnergy,
         boolean bendTripleMin
 ) {
+    public static final int MAX_DESIGN_TARGET = 100_000;
+
     public static final AcceleratorConfig DEFAULT = new AcceleratorConfig(
             10, 2.5, 10, 5_000_000L,
             5_000, 10_000, 15_000,
@@ -25,18 +27,52 @@ public record AcceleratorConfig(
         return maxGateDist >= 2
                 && Double.isFinite(bendFactor) && bendFactor > 0.0
                 && accelerationRfCost >= 0
-                && motorRfCapacity > 0L
-                && netherPortalSpeed > 0
-                && endPortalSpeed > 0
-                && blackHoleSpeed > 0
-                && collectorEnergyStorage > 0
+                && motorRfCapacity >= 0L
+                && netherPortalSpeed >= 0
+                && endPortalSpeed >= 0
+                && blackHoleSpeed >= 0
+                && collectorEnergyStorage >= 0
                 && Double.isFinite(tachyonCollisionEnergyFactor) && tachyonCollisionEnergyFactor >= 0.0
                 && blackHoleTachyonEnergy >= 0;
     }
 
     /** Exact replica of Oritech {@code AcceleratorParticleLogic.getMaxGateDist(float)}. */
     public float maxGateDistanceFor(float speed) {
-        return Math.clamp((float) Math.sqrt(Math.max(0f, speed)) / 2.0f, 2.0f, (float) maxGateDist);
+        float hi = Math.max(1.0f, (float) maxGateDist);
+        return Math.clamp((float) Math.sqrt(Math.max(0f, speed)) / 2.0f, Math.min(2.0f, hi), hi);
+    }
+
+    /** Minimum integer threshold satisfying Oritech's strict {@code > configured} check without overflow. */
+    public static int requiredStrictThreshold(int configured) {
+        if (configured < 0) return 1;
+        if (configured >= Integer.MAX_VALUE) return Integer.MAX_VALUE;
+        return Math.max(1, configured + 1);
+    }
+
+    /** Minimum collision energy (J) to spawn a Nether Portal ({@code collisionEnergy > netherPortalRequiredSpeed}). */
+    public int requiredNetherPortalEnergy() {
+        return Math.max(2, requiredStrictThreshold(netherPortalSpeed));
+    }
+
+    /** Minimum collision energy (J) to spawn an End Portal ({@code collisionEnergy > endPortalRequiredSpeed}). */
+    public int requiredEndPortalEnergy() {
+        return Math.max(2, requiredStrictThreshold(endPortalSpeed));
+    }
+
+    /** Minimum exit beam speed (m/s) to create a Black Hole ({@code particleSpeed > blackHoleRequiredSpeed}). */
+    public int requiredBlackHoleSpeed() {
+        return requiredStrictThreshold(blackHoleSpeed);
+    }
+
+    /** Whether the given special goal is reachable within {@link #MAX_DESIGN_TARGET} (omits Integer.MAX_VALUE disabled goals). */
+    public boolean isSpecialGoalEnabled(AcceleratorDesigner.GoalMode mode) {
+        if (mode == null) return true;
+        return switch (mode) {
+            case COLLISION_RECIPE, CUSTOM_SPEED -> true;
+            case NETHER_PORTAL -> netherPortalSpeed >= 0 && netherPortalSpeed < MAX_DESIGN_TARGET;
+            case END_PORTAL -> endPortalSpeed >= 0 && endPortalSpeed < MAX_DESIGN_TARGET;
+            case BLACK_HOLE -> blackHoleSpeed >= 0 && blackHoleSpeed < MAX_DESIGN_TARGET;
+        };
     }
 
     /** Exact replica of Oritech {@code AcceleratorParticleLogic.getRequiredBendDist(float)}. */

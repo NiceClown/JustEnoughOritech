@@ -38,7 +38,9 @@ public final class AcceleratorWorkbench {
     // Target & simulation configuration
     public AcceleratorDesigner.GoalMode goalMode = AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
     public int selectedRecipeIndex;
+    public String selectedRecipeId = "";
     public int customTargetSpeed = 500;
+    public AcceleratorDesigner.Priority simplePriority = AcceleratorDesigner.Priority.BALANCED;
     public AcceleratorSimulation.InjectionMode injectionMode = AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
     public AcceleratorSimulation.SwitchOverride switchOverride = AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET;
     public boolean fullSpeedPerBeam;
@@ -91,16 +93,20 @@ public final class AcceleratorWorkbench {
     public void ensureInitialized() {
         if (initializedStarter) return;
         initializedStarter = true;
-        // Build a working 500 J starter octagonal collider so the simulator is immediately alive & intuitive on first open!
-        var starter = AcceleratorDesigner.design(
-                AcceleratorDesigner.Request.compactCollider(500),
-                ClientRuntimeConfig.acceleratorConfig());
+        boolean plugPlay = ClientPreferences.INSTANCE.autoDesignRedstone();
+        var req = buildSimpleRequest(plugPlay);
+        var starter = AcceleratorDesigner.design(req, ClientRuntimeConfig.acceleratorConfig());
         layout.replaceWith(starter.layout());
-        blueprintName = "Starter 500J";
+        simulation = starter.simulation();
+        lastRequest = req;
+        lastDesignResult = starter;
+        playing = true;
+        String unit = req.goalMode().isCollisionGoal() ? "J" : "m/s";
+        blueprintName = req.targetValue() + unit + " " + starter.layout().width() + "x" + starter.layout().length();
         autoNamedBlueprint = true;
         resetPreviewView();
         revision++;
-        resimulate();
+        if (simulation == null) resimulate();
     }
 
     public void refreshServerState() {
@@ -125,10 +131,33 @@ public final class AcceleratorWorkbench {
         }
         issue = null;
         ClientRuntimeConfig.setAcceleratorRuntimeCheck(true, null);
-        if (selectedRecipeIndex >= snapshot.collisionRecipes().size()) {
-            selectedRecipeIndex = 0;
+        syncSelectedRecipeAfterReload(snapshot.collisionRecipes());
+        if (!snapshot.acceleratorConfig().isSpecialGoalEnabled(goalMode)) {
+            goalMode = snapshot.collisionRecipes().isEmpty()
+                    ? AcceleratorDesigner.GoalMode.CUSTOM_SPEED
+                    : AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
         }
         resimulate();
+    }
+
+    /** Preserves the active custom/vanilla recipe across live {@code /reload} even if its energy (and sort order) changed. */
+    void syncSelectedRecipeAfterReload(List<ReactorConfigPayload.CollisionRecipe> recipes) {
+        if (recipes == null || recipes.isEmpty()) {
+            selectedRecipeIndex = 0;
+            return;
+        }
+        if (selectedRecipeId != null && !selectedRecipeId.isBlank()) {
+            for (int i = 0; i < recipes.size(); i++) {
+                if (selectedRecipeId.equals(recipes.get(i).recipeId())) {
+                    selectedRecipeIndex = i;
+                    return;
+                }
+            }
+        }
+        if (selectedRecipeIndex < 0 || selectedRecipeIndex >= recipes.size()) {
+            selectedRecipeIndex = 0;
+        }
+        selectedRecipeId = recipes.get(selectedRecipeIndex).recipeId();
     }
 
     public void invalidateServerState() {
@@ -151,7 +180,9 @@ public final class AcceleratorWorkbench {
         var list = recipes();
         if (list.isEmpty()) return null;
         selectedRecipeIndex = Math.floorMod(selectedRecipeIndex, list.size());
-        return list.get(selectedRecipeIndex);
+        var recipe = list.get(selectedRecipeIndex);
+        selectedRecipeId = recipe.recipeId();
+        return recipe;
     }
 
     public int effectiveTargetSpeed() {
@@ -161,9 +192,9 @@ public final class AcceleratorWorkbench {
                 var r = selectedRecipe();
                 yield r != null ? r.energyJoules() : customTargetSpeed;
             }
-            case BLACK_HOLE -> cfg.blackHoleSpeed();
-            case END_PORTAL -> cfg.endPortalSpeed();
-            case NETHER_PORTAL -> cfg.netherPortalSpeed();
+            case BLACK_HOLE -> cfg.requiredBlackHoleSpeed();
+            case END_PORTAL -> cfg.requiredEndPortalEnergy();
+            case NETHER_PORTAL -> cfg.requiredNetherPortalEnergy();
             case CUSTOM_SPEED -> customTargetSpeed;
         };
     }
@@ -176,58 +207,140 @@ public final class AcceleratorWorkbench {
         return new AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice(goalMode, effectiveTargetSpeed());
     }
 
-    public void applyTargetChoice(AcceleratorTargetPickerScreen.TargetChoice choice) {
-        if (choice == null) return;
+    private boolean setTargetChoiceFields(AcceleratorTargetPickerScreen.TargetChoice choice) {
+        if (choice == null) return false;
         if (choice instanceof AcceleratorTargetPickerScreen.TargetChoice.RecipeChoice rc) {
             var list = recipes();
             if (!list.isEmpty()) {
                 goalMode = AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
                 selectedRecipeIndex = Math.floorMod(rc.recipeIndex(), list.size());
+                selectedRecipeId = list.get(selectedRecipeIndex).recipeId();
                 if (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH) {
                     injectionMode = AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
                 }
             }
         } else if (choice instanceof AcceleratorTargetPickerScreen.TargetChoice.SpecialChoice sc) {
             goalMode = sc.mode();
-            if (sc.mode() == AcceleratorDesigner.GoalMode.NETHER_PORTAL
-                    || sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL
-                    || sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+            if (sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
                 injectionMode = AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
+            } else if (sc.mode() == AcceleratorDesigner.GoalMode.NETHER_PORTAL
+                    || sc.mode() == AcceleratorDesigner.GoalMode.END_PORTAL) {
+                if (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH
+                        || injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_LOOP) {
+                    injectionMode = AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
+                }
             } else if (sc.mode() == AcceleratorDesigner.GoalMode.CUSTOM_SPEED) {
-                customTargetSpeed = Math.max(1, sc.speedMetersPerSec());
+                customTargetSpeed = Math.clamp(sc.speedMetersPerSec(), 1, AcceleratorConfig.MAX_DESIGN_TARGET);
             }
         }
+        return true;
+    }
+
+    public void applyTargetChoice(AcceleratorTargetPickerScreen.TargetChoice choice) {
+        if (!setTargetChoiceFields(choice)) return;
         resimulate();
+    }
+
+    public AcceleratorDesigner.Request buildSimpleRequest(boolean includeRedstone) {
+        var mode = goalMode != null ? goalMode : AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
+        int target = Math.max(1, effectiveTargetSpeed());
+        var plan = mode == AcceleratorDesigner.GoalMode.CUSTOM_SPEED
+                ? AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR
+                : AcceleratorDesigner.Request.defaultPlan(mode);
+        int footprint = plan == AcceleratorDesigner.InjectionPlan.SWITCH_EJECTOR ? 96 : 64;
+        return new AcceleratorDesigner.Request(
+                mode, target, plan,
+                0, 0, 0, footprint,
+                simplePriority,
+                true, false, includeRedstone);
+    }
+
+    public void applySimpleTargetChoice(AcceleratorTargetPickerScreen.TargetChoice choice) {
+        if (!setTargetChoiceFields(choice)) return;
+        autoBuildCurrentTarget(ClientPreferences.INSTANCE.autoDesignRedstone());
+    }
+
+    public boolean isSimpleAutoRedstoneActive() {
+        if (designing) return ClientPreferences.INSTANCE.autoDesignRedstone();
+        if (layout.trackBlocks() > 0) return layout.hasRedstone();
+        return ClientPreferences.INSTANCE.autoDesignRedstone();
+    }
+
+    public void toggleSimpleAutoRedstone() {
+        boolean next = !isSimpleAutoRedstoneActive();
+        ClientPreferences.INSTANCE.setAutoDesignRedstone(next);
+        autoBuildCurrentTarget(next);
+    }
+
+    public void autoBuildCurrentTarget(boolean includeRedstone) {
+        var req = buildSimpleRequest(includeRedstone);
+        net.minecraft.client.Minecraft mc = null;
+        try {
+            mc = net.minecraft.client.Minecraft.getInstance();
+        } catch (Throwable ignored) {
+        }
+        if (mc != null) {
+            startAutoDesign(req);
+        } else {
+            cancelAutoDesign();
+            lastRequest = req;
+            goalMode = req.goalMode();
+            if (goalMode == AcceleratorDesigner.GoalMode.CUSTOM_SPEED) {
+                customTargetSpeed = req.targetValue();
+            }
+            injectionMode = switch (req.injectionPlan()) {
+                case AUTO_DELAYED -> AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
+                case SIMULTANEOUS -> AcceleratorSimulation.InjectionMode.SIMULTANEOUS_COLLIDER;
+                case SWITCH_EJECTOR -> AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
+            };
+            var res = AcceleratorDesigner.design(req, ClientRuntimeConfig.acceleratorConfig());
+            applyCompletedDesign(req, res, null);
+        }
     }
 
     public void cycleTarget(int delta) {
         var list = recipes();
-        int totalSlots = list.size() + 4; // recipes + Nether + End + Black Hole + Custom
-        int currentSlot = switch (goalMode) {
-            case COLLISION_RECIPE -> list.isEmpty() ? 0 : Math.floorMod(selectedRecipeIndex, list.size());
-            case NETHER_PORTAL -> list.size();
-            case END_PORTAL -> list.size() + 1;
-            case BLACK_HOLE -> list.size() + 2;
-            case CUSTOM_SPEED -> list.size() + 3;
-        };
+        var cfg = ClientRuntimeConfig.acceleratorConfig();
+        var specials = new java.util.ArrayList<AcceleratorDesigner.GoalMode>(4);
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.NETHER_PORTAL)) {
+            specials.add(AcceleratorDesigner.GoalMode.NETHER_PORTAL);
+        }
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.END_PORTAL)) {
+            specials.add(AcceleratorDesigner.GoalMode.END_PORTAL);
+        }
+        if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.BLACK_HOLE)) {
+            specials.add(AcceleratorDesigner.GoalMode.BLACK_HOLE);
+        }
+        specials.add(AcceleratorDesigner.GoalMode.CUSTOM_SPEED);
+
+        int totalSlots = list.size() + specials.size();
+        int currentSlot;
+        if (goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE) {
+            currentSlot = list.isEmpty() ? 0 : Math.floorMod(selectedRecipeIndex, list.size());
+        } else {
+            int spIdx = specials.indexOf(goalMode);
+            currentSlot = list.size() + Math.max(0, spIdx);
+        }
         int next = Math.floorMod(currentSlot + delta, totalSlots);
         if (next < list.size()) {
             goalMode = AcceleratorDesigner.GoalMode.COLLISION_RECIPE;
             selectedRecipeIndex = next;
+            selectedRecipeId = list.get(next).recipeId();
             if (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH) {
                 injectionMode = AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
             }
-        } else if (next == list.size()) {
-            goalMode = AcceleratorDesigner.GoalMode.NETHER_PORTAL;
-            injectionMode = AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
-        } else if (next == list.size() + 1) {
-            goalMode = AcceleratorDesigner.GoalMode.END_PORTAL;
-            injectionMode = AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
-        } else if (next == list.size() + 2) {
-            goalMode = AcceleratorDesigner.GoalMode.BLACK_HOLE;
-            injectionMode = AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
         } else {
-            goalMode = AcceleratorDesigner.GoalMode.CUSTOM_SPEED;
+            AcceleratorDesigner.GoalMode nextMode = specials.get(next - list.size());
+            goalMode = nextMode;
+            if (nextMode == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
+                injectionMode = AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH;
+            } else if (nextMode == AcceleratorDesigner.GoalMode.NETHER_PORTAL
+                    || nextMode == AcceleratorDesigner.GoalMode.END_PORTAL) {
+                if (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH
+                        || injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_LOOP) {
+                    injectionMode = AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER;
+                }
+            }
         }
         resimulate();
     }
@@ -366,18 +479,17 @@ public final class AcceleratorWorkbench {
                 || (injectionMode == AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH
                 && switchOverride == AcceleratorSimulation.SwitchOverride.AUTO_AT_TARGET));
         int extraDelayTicks = 0;
-        if (usesSensorTrigger && target > 15_000) {
-            for (var p : layout.extraPlacements()) {
-                if ("minecraft:repeater".equals(p.blockId()) && "4".equals(p.properties().get("delay"))) {
-                    extraDelayTicks += 8;
-                }
-            }
+        AcceleratorConfig cfg = ClientRuntimeConfig.acceleratorConfig();
+        if (usesSensorTrigger && target > AcceleratorConfig.minSpeedForComparator(15)) {
+            extraDelayTicks = layout.hasRedstone()
+                    ? AcceleratorSimulation.extraRepeaterDelayGameTicks(layout, target)
+                    : AcceleratorSimulation.estimatePost15kExtraGameTicks(layout, cfg, target);
         }
         int redstoneDelay = usesSensorTrigger ? AcceleratorSimulation.DEFAULT_REDSTONE_DELAY_TICKS + extraDelayTicks : 0;
         var params = new AcceleratorSimulation.SimParams(
                 target, injectionMode, switchOverride, fullSpeedPerBeam, 16_000, maxSimLaps,
                 redstoneDelay, usesSensorTrigger);
-        simulation = AcceleratorSimulation.simulate(layout, ClientRuntimeConfig.acceleratorConfig(), params);
+        simulation = AcceleratorSimulation.simulate(layout, cfg, params);
         playbackFrameIndex = 0;
     }
 
@@ -412,40 +524,47 @@ public final class AcceleratorWorkbench {
             mc.execute(() -> {
                 if (gen != designGeneration || cancelled.get()) return;
                 designing = false;
-                if (error != null || result == null || result.layout() == null) {
-                    designStatus = Component.translatable("gui.just_enough_oritech.accel.design_unmet");
-                    designStatusWarning = true;
-                    lastDesignResult = null;
-                    return;
-                }
-                pushUndo();
-                layout.replaceWith(result.layout());
-                simulation = result.simulation();
-                lastDesignResult = result;
-                revision++;
-                panX = 0f;
-                panZ = 0f;
-                gridZoom = 1.0f;
-                resetPreviewView();
-                playbackFrameIndex = 0;
-                playing = true;
-                if (autoNamedBlueprint || blueprintName == null || blueprintName.isBlank()) {
-                    String unit = request.goalMode() == AcceleratorDesigner.GoalMode.COLLISION_RECIPE ? "J" : "m/s";
-                    blueprintName = request.targetValue() + unit + " " + result.layout().width() + "x" + result.layout().length();
-                    autoNamedBlueprint = true;
-                }
-                if (result.timeLimitMissed()) {
-                    String reqSec = String.format(java.util.Locale.ROOT, "%.1f", result.requestedMaxTicks() / 20.0);
-                    String gotSec = String.format(java.util.Locale.ROOT, "%.1f", result.simulation().secondsElapsed());
-                    designStatus = Component.translatable("gui.just_enough_oritech.accel.design_time_impossible", reqSec, gotSec);
-                    designStatusWarning = true;
-                } else {
-                    designStatus = Component.translatable(result.statusKey(),
-                            result.layout().width(), result.layout().length(), result.motorCount());
-                    designStatusWarning = !result.exactConstraintsMet();
-                }
+                applyCompletedDesign(request, result, error);
             });
         });
+    }
+
+    private void applyCompletedDesign(AcceleratorDesigner.Request request,
+                                      AcceleratorDesigner.Result result,
+                                      Throwable error) {
+        if (error != null || result == null || result.layout() == null) {
+            simulation = null;
+            designStatus = Component.translatable("gui.just_enough_oritech.accel.design_unmet");
+            designStatusWarning = true;
+            lastDesignResult = null;
+            return;
+        }
+        pushUndo();
+        layout.replaceWith(result.layout());
+        simulation = result.simulation();
+        lastDesignResult = result;
+        revision++;
+        panX = 0f;
+        panZ = 0f;
+        gridZoom = 1.0f;
+        resetPreviewView();
+        playbackFrameIndex = 0;
+        playing = true;
+        if (autoNamedBlueprint || blueprintName == null || blueprintName.isBlank()) {
+            String unit = request.goalMode().isCollisionGoal() ? "J" : "m/s";
+            blueprintName = request.targetValue() + unit + " " + result.layout().width() + "x" + result.layout().length();
+            autoNamedBlueprint = true;
+        }
+        if (result.timeLimitMissed()) {
+            String reqSec = String.format(java.util.Locale.ROOT, "%.1f", result.requestedMaxTicks() / 20.0);
+            String gotSec = String.format(java.util.Locale.ROOT, "%.1f", result.simulation().secondsElapsed());
+            designStatus = Component.translatable("gui.just_enough_oritech.accel.design_time_impossible", reqSec, gotSec);
+            designStatusWarning = true;
+        } else {
+            designStatus = Component.translatable(result.statusKey(),
+                    result.layout().width(), result.layout().length(), result.motorCount());
+            designStatusWarning = !result.exactConstraintsMet();
+        }
     }
 
     public void cancelAutoDesign() {

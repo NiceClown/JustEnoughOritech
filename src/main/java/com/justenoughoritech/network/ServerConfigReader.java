@@ -297,12 +297,20 @@ public final class ServerConfigReader {
             if (!(rawEnergy instanceof Number num)) continue;
             int energy = num.intValue();
             if (energy <= 0) continue;
-            if (!(rawInputs instanceof List<?> inputs) || inputs.size() < 2) continue;
+            if (!(rawInputs instanceof List<?> inputs) || inputs.size() != 2) continue;
+            if (hasNonEmptyFluidInput(recipe)) continue;
             if (!(rawResults instanceof List<?> results) || results.isEmpty()) continue;
 
-            List<String> inputA = cleanIds(ingredientItemIds.apply(inputs.get(0)));
-            List<String> inputB = cleanIds(ingredientItemIds.apply(inputs.get(1)));
-            OutputSpec spec = resultExtractor.apply(results.getFirst());
+            List<String> inputA;
+            List<String> inputB;
+            OutputSpec spec;
+            try {
+                inputA = cleanIds(ingredientItemIds.apply(inputs.get(0)));
+                inputB = cleanIds(ingredientItemIds.apply(inputs.get(1)));
+                spec = resultExtractor.apply(results.getFirst());
+            } catch (RuntimeException ignored) {
+                continue;
+            }
             if (inputA.isEmpty() || inputB.isEmpty() || spec == null
                     || spec.itemId() == null || spec.itemId().isBlank() || spec.itemId().equals("minecraft:air")) {
                 continue;
@@ -314,6 +322,14 @@ public final class ServerConfigReader {
                 .thenComparing(ReactorConfigPayload.CollisionRecipe::outputId)
                 .thenComparing(ReactorConfigPayload.CollisionRecipe::recipeId));
         return List.copyOf(out);
+    }
+
+    private static boolean hasNonEmptyFluidInput(Object recipe) throws ReflectiveOperationException {
+        Method method = findAccessibleMethod(recipe.getClass(), recipe, "fluidInput");
+        if (method == null) return false;
+        Object rawFluid = method.invoke(recipe);
+        if (rawFluid instanceof Optional<?> optional) return optional.isPresent();
+        return rawFluid != null;
     }
 
     private static List<String> cleanIds(List<String> raw) {
@@ -382,13 +398,17 @@ public final class ServerConfigReader {
 
     private static List<String> ingredientToItemIds(Object rawIngredient) {
         if (!(rawIngredient instanceof Ingredient ingredient)) return List.of();
-        var ids = new ArrayList<String>();
-        for (Holder<Item> item : ingredient.items().toList()) {
-            if (item == null || item.value() == Items.AIR) continue;
-            Identifier key = BuiltInRegistries.ITEM.getKey(item.value());
-            if (key != null && !key.equals(BuiltInRegistries.ITEM.getDefaultKey())) ids.add(key.toString());
+        try {
+            var ids = new ArrayList<String>();
+            for (Holder<Item> item : ingredient.items().toList()) {
+                if (item == null || item.value() == Items.AIR) continue;
+                Identifier key = BuiltInRegistries.ITEM.getKey(item.value());
+                if (key != null && !key.equals(BuiltInRegistries.ITEM.getDefaultKey())) ids.add(key.toString());
+            }
+            return ids;
+        } catch (RuntimeException ignored) {
+            return List.of();
         }
-        return ids;
     }
 
     private static OutputSpec extractOutputSpec(Object rawResult) {

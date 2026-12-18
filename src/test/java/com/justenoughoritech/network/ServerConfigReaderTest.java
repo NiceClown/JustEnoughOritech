@@ -557,6 +557,84 @@ class ServerConfigReaderTest {
         assertEquals(List.of(new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000)), fuels);
     }
 
+    public record SyntheticCollisionRecipe(
+            Object type, Object itemInputs, Object itemResults, int time, Object fluidInput
+    ) {
+        public Object getType() { return type; }
+    }
+
+    @Test
+    void extractCollisionRecipesHandlesCustomRecipesFiltersInvalidAndIsolatesBrokenIngredients() throws Exception {
+        Object collisionType = new Object();
+        Object otherType = new Object();
+
+        var entries = List.<java.util.Map.Entry<String, Object>>of(
+                java.util.Map.entry("bhc:blue_heart_oritech", new SyntheticCollisionRecipe(
+                        collisionType, List.of("bhc:yellow_heart_melted", "bhc:green_heart_melted"),
+                        List.of("bhc:blue_heart:1"), 10_000, Optional.empty())),
+                java.util.Map.entry("kubejs:hyper_core", new SyntheticCollisionRecipe(
+                        collisionType, List.of("#c:ingots/steel", "oritech:fluxite"),
+                        List.of("kubejs:hyper_core:4"), 25_000, Optional.empty())),
+                // Filtered: 3 inputs (impossible in 2-beam collider)
+                java.util.Map.entry("mod:three_inputs", new SyntheticCollisionRecipe(
+                        collisionType, List.of("a:1", "a:2", "a:3"),
+                        List.of("mod:out:1"), 500, Optional.empty())),
+                // Filtered: non-empty fluidInput (tryCraftResult always passes FluidStack.EMPTY)
+                java.util.Map.entry("mod:requires_fluid", new SyntheticCollisionRecipe(
+                        collisionType, List.of("a:1", "a:2"),
+                        List.of("mod:out:1"), 500, Optional.of("minecraft:water"))),
+                // Filtered: throwing broken custom ingredient must NOT abort remaining valid recipes!
+                java.util.Map.entry("mod:broken_tag", new SyntheticCollisionRecipe(
+                        collisionType, List.of("THROW_ME", "a:2"),
+                        List.of("mod:out:1"), 500, Optional.empty())),
+                java.util.Map.entry("mod:other_machine", new SyntheticCollisionRecipe(
+                        otherType, List.of("a:1", "a:2"),
+                        List.of("mod:out:1"), 500, Optional.empty()))
+        );
+
+        var recipes = ServerConfigReader.extractCollisionRecipes(
+                entries,
+                collisionType,
+                raw -> {
+                    if ("THROW_ME".equals(raw)) throw new IllegalStateException("Unbound custom tag");
+                    if ("#c:ingots/steel".equals(raw)) return List.of("oritech:steel_ingot", "ftbmaterials:steel_ingot");
+                    return List.of(raw.toString());
+                },
+                raw -> {
+                    String[] parts = raw.toString().split(":");
+                    return new ServerConfigReader.OutputSpec(parts[0] + ":" + parts[1], Integer.parseInt(parts[2]));
+                }
+        );
+
+        assertEquals(2, recipes.size());
+        assertEquals("bhc:blue_heart_oritech", recipes.get(0).recipeId());
+        assertEquals(10_000, recipes.get(0).energyJoules());
+        assertEquals("kubejs:hyper_core", recipes.get(1).recipeId());
+        assertEquals(4, recipes.get(1).outputCount());
+        assertEquals(25_000, recipes.get(1).energyJoules());
+        assertEquals(2, recipes.get(1).inputAIds().size());
+    }
+
+    @Test
+    void acceleratorConfigAcceptsZeroBoundsAndHandlesDisabledSpecialGoalsWithoutOverflow() {
+        var zeroCfg = new com.justenoughoritech.accel.AcceleratorConfig(
+                10, 2.5, 0, 0L, 0, 0, 0, 0, 0.0, 0, true);
+        assertTrue(zeroCfg.isValid(), "Valid Oritech 0-range config values must not fail isValid()");
+        assertEquals(2, zeroCfg.requiredEndPortalEnergy());
+        assertEquals(2, zeroCfg.requiredNetherPortalEnergy());
+        assertEquals(1, zeroCfg.requiredBlackHoleSpeed());
+
+        var disabledCfg = new com.justenoughoritech.accel.AcceleratorConfig(
+                10, 2.5, 10, 5_000_000L, 5_000, Integer.MAX_VALUE, Integer.MAX_VALUE, 1_000_000, 1.0, 50_000, true);
+        assertTrue(disabledCfg.isValid());
+        assertEquals(Integer.MAX_VALUE, disabledCfg.requiredEndPortalEnergy(), "Must not overflow int on Integer.MAX_VALUE");
+        assertEquals(Integer.MAX_VALUE, disabledCfg.requiredBlackHoleSpeed(), "Must not overflow int on Integer.MAX_VALUE");
+        assertTrue(disabledCfg.isSpecialGoalEnabled(com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.NETHER_PORTAL));
+        assertFalse(disabledCfg.isSpecialGoalEnabled(com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.END_PORTAL));
+        assertFalse(disabledCfg.isSpecialGoalEnabled(com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.BLACK_HOLE));
+        assertTrue(disabledCfg.isSpecialGoalEnabled(com.justenoughoritech.accel.AcceleratorDesigner.GoalMode.CUSTOM_SPEED));
+    }
+
     @Test
     void buildPayloadWithNullListsMarksNoFuelAndEmptyLists() {
         var values = new ServerConfigReader.ConfigValues(64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400);
