@@ -22,6 +22,28 @@ The live smoke tests ran in isolated flat worlds using the integrated server. A 
 - In survival the powered printer stopped at 0/117 with no supplies. It consumed ten blocks from an adjacent chest and 107 from the owner inventory and finished at 117/117. Both inventories were empty afterwards.
 - EMI development mode logged untranslated tags. With JEI also present, EMI logged duplicate IDs under `jei:/c/` and `jei:/minecraft/`. No duplicate JEO entries appeared in the controller queries.
 
+## Packaged JAR verification on Oritech 1.2.14
+
+A separate test driver ran 82 UI checks per viewer in two clean profiles. They passed in EMI alone with English at GUI scale 2 and JEI alone with Russian at GUI scale 3. These checks included core edits, overlay toggles, simulation controls, the Simple and Advanced modes, the guide, four design priorities, undo and redo, and navigation between screens. They cover selected actions and do not exhaust every nested option.
+
+Seven reactor layouts matched Oritech over 416 controller ticks for generated energy, component heat, rod pulses, remaining fuel and coolant, and unstable tick count. The runs stopped before explosions.
+
+All eleven default collision recipes produced the intended items. The generated accelerators used a solid floor, vanilla wiring and droppers, and motor buffers replenished each tick. Motor RF error is relative to the measured total. Special portal and black hole goals were tested in the model only.
+
+| Output | Forecast J | Measured J | Forecast RF | Measured RF | RF error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `minecraft:diamond` | 811 | 703 | 3,276,450 | 2,460,510 | +33.16% |
+| `oritech:enderic_compound` | 811 | 703 | 3,276,450 | 2,460,510 | +33.16% |
+| `oritech:platinum_dust` | 811 | 703 | 3,276,450 | 2,460,510 | +33.16% |
+| `minecraft:echo_shard` | 1,449 | 1,295 | 10,476,280 | 8,365,710 | +25.23% |
+| `oritech:fluxite` | 1,449 | 1,295 | 10,476,280 | 8,365,710 | +25.23% |
+| `minecraft:netherite_scrap` | 3,329 | 3,036 | 55,361,280 | 46,063,150 | +20.19% |
+| `oritech:plutonium_dust` | 3,329 | 3,090 | 55,361,280 | 47,728,360 | +15.99% |
+| `oritech:overcharged_crystal` | 6,064 | 5,720 | 183,769,530 | 163,506,210 | +12.39% |
+| `minecraft:heavy_core` | 11,496 | 11,020 | 660,617,650 | 607,036,710 | +8.83% |
+| `minecraft:elytra` | 11,496 | 10,929 | 660,617,650 | 597,093,550 | +10.64% |
+| `minecraft:nether_star` | 17,396 | 16,612 | 1,512,843,150 | 1,379,543,550 | +9.66% |
+
 ## Reproducing checks
 
 Run `./gradlew build -Djeo.oritech.jar=/absolute/path/to/oritech.jar` once per Oritech fixture. Use the 1.21.1 NeoForge JAR of Oritech 1.2.13 or 1.2.14. Tests that inspect Oritech bytecode or assets require a fixture. You can also set `JEO_ORITECH_JAR`.

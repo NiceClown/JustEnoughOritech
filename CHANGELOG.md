@@ -9,6 +9,14 @@ Just Enough Oritech by **NiceClown**.
 - Adapted reactor IDs, physics checks, recipes, server configuration, block placement, data components, input handling and rendering to Oritech 1.2.x and NeoForge 21.1.
 - Updated the English and Russian viewer hints and Jade settings.
 
+### Installation
+
+Use Minecraft 1.21.1, NeoForge 21.1.200 or newer for this game version and 64-bit Java 21. Install the same JEO build on both sides with Oritech and its dependencies. EMI, JEI and Jade are optional client integrations.
+
+### Known limitation
+
+All 11 default collision recipes produced the expected items in tests with Oritech 1.2.14. Automatic redstone timing can differ in the world. Treat collision energy, duration and motor RF as estimates. In these tests the simulation overestimated total motor RF by about 9% to 33%.
+
 ## Earlier releases for Minecraft 26.1.2
 
 ## 1.1.1 — Unified Simulator UI, Guided Simple Mode, Interactive 3D Labels & Portal/Modpack Fixes

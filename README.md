@@ -14,6 +14,8 @@ Use Java 21 and NeoForge for Minecraft **1.21.1**. Install Oritech with its depe
 
 The server supplies the Oritech settings and recipes. A compatibility badge indicates whether the relevant Oritech methods match the tested implementation. Treat unverified results as estimates. The accelerator model assumes a continuous power supply and uses deterministic samples for collector behavior.
 
+**Accelerator estimates.** All eleven default collision recipes produced the intended items on Oritech 1.2.14. Actual redstone timing can differ from the prediction. Total motor RF estimates ran about 9% to 33% high in these tests. See the [test details](TESTING.md).
+
 ## What's New in 1.1.1
 
 The Particle Accelerator opens in **Simple Mode**. Pick a recipe and choose **How to start** for a five-step walkthrough. Click a label on the model to focus the camera on a controller, sensor, switch or collision point. **Show all** brings the whole build back into view.
