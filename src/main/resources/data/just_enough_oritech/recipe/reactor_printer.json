@@ -7,11 +7,11 @@
     "SMS"
   ],
   "key": {
-    "S": "#c:ingots/steel",
-    "M": "oritech:motor",
-    "C": "oritech:machine_core_3",
-    "U": "oritech:processing_unit",
-    "D": "minecraft:dispenser"
+    "S": { "tag": "c:ingots/steel" },
+    "M": { "item": "oritech:motor" },
+    "C": { "item": "oritech:machine_core_3" },
+    "U": { "item": "oritech:processing_unit" },
+    "D": { "item": "minecraft:dispenser" }
   },
   "result": {
     "id": "just_enough_oritech:reactor_printer"

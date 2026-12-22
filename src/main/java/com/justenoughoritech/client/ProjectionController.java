@@ -1,8 +1,6 @@
 package com.justenoughoritech.client;
 
-import com.justenoughoritech.accel.AcceleratorLayout;
 import com.justenoughoritech.accel.AcceleratorParts;
-import com.justenoughoritech.compat.jei.JEIPlugin;
 import com.justenoughoritech.printer.BlueprintData;
 import com.justenoughoritech.printer.BuildableLayout;
 import com.justenoughoritech.printer.BuildInspection;
@@ -16,28 +14,18 @@ import com.justenoughoritech.printer.ReactorBlueprintItem;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.QuadInstance;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
-import net.minecraft.client.renderer.rendertype.OutputTarget;
-import net.minecraft.client.renderer.rendertype.RenderSetup;
-import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.util.LightCoordsUtil;
-import net.minecraft.util.RandomSource;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -47,13 +35,15 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -70,7 +60,6 @@ import static com.justenoughoritech.client.SimulatorWidget.tr;
 
 @EventBusSubscriber(modid = "just_enough_oritech", value = Dist.CLIENT)
 public final class ProjectionController {
-    private static RenderType projectionLines;
     private static final int GHOST_LIMIT = 4_096;
     private static final int OUTLINE_LIMIT = 12_000;
     private static final double ASSIST_RANGE = 10.0;
@@ -120,15 +109,6 @@ public final class ProjectionController {
 
     private ProjectionController() {}
 
-    private static RenderType projectionLines() {
-        if (projectionLines == null) {
-            projectionLines = RenderType.create("just_enough_oritech_projection",
-                    RenderSetup.builder(RenderPipelines.LINES_TRANSLUCENT)
-                            .setOutputTarget(OutputTarget.MAIN_TARGET).createRenderSetup());
-        }
-        return projectionLines;
-    }
-
     public static int clampSlice(int y, int maxLayer) {
         return maxLayer <= 0 ? 0 : Math.clamp(y, 0, maxLayer);
     }
@@ -147,8 +127,7 @@ public final class ProjectionController {
     }
 
     public static void registerKeys(RegisterKeyMappingsEvent event) {
-        var category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("just_enough_oritech", "main"));
-        event.registerCategory(category);
+        String category = "key.categories.just_enough_oritech.main";
         lockKey = register(event, "lock_projection", GLFW.GLFW_KEY_Y, category);
         cancelKey = register(event, "cancel_projection", GLFW.GLFW_KEY_N, category);
         rotateKey = register(event, "rotate_projection", GLFW.GLFW_KEY_R, category);
@@ -206,7 +185,7 @@ public final class ProjectionController {
             }
             if (sneaking) {
                 AcceleratorWorkbench.INSTANCE.loadBlueprint(data.name(), resolved);
-                JEIPlugin.openAcceleratorSimulator();
+                RecipeViewer.openAcceleratorSimulator();
                 return;
             }
             if (isPreviewingBlueprint(data)) {
@@ -215,7 +194,7 @@ public final class ProjectionController {
             }
             AcceleratorWorkbench.INSTANCE.loadBlueprint(data.name(), resolved);
             var anchorOpt = data.anchor();
-            if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().identifier())) {
+            if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().location())) {
                 var anchor = anchorOpt.get();
                 beginAnchored(anchor.origin(), anchor.rotation(), data, true);
             } else {
@@ -237,7 +216,7 @@ public final class ProjectionController {
         }
         if (sneaking) {
             Workbench.INSTANCE.loadBlueprint(data.name(), resolved);
-            JEIPlugin.openSimulator();
+            RecipeViewer.openSimulator();
             return;
         }
         if (isPreviewingBlueprint(data)) {
@@ -246,7 +225,7 @@ public final class ProjectionController {
         }
         Workbench.INSTANCE.loadBlueprint(data.name(), resolved);
         var anchorOpt = data.anchor();
-        if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().identifier())) {
+        if (anchorOpt.isPresent() && anchorOpt.get().dimension().equals(mc.level.dimension().location())) {
             var anchor = anchorOpt.get();
             beginAnchored(anchor.origin(), anchor.rotation(), data, false);
         } else {
@@ -273,8 +252,9 @@ public final class ProjectionController {
         resetAssistTracking();
     }
 
-    private static KeyMapping register(RegisterKeyMappingsEvent event, String name, int key, KeyMapping.Category category) {
-        var mapping = new KeyMapping("key.just_enough_oritech." + name, InputConstants.Type.KEYSYM, key, category);
+    private static KeyMapping register(RegisterKeyMappingsEvent event, String name, int key, String category) {
+        var mapping = new KeyMapping("key.just_enough_oritech." + name, KeyConflictContext.IN_GAME,
+                InputConstants.Type.KEYSYM, key, category);
         event.register(mapping);
         return mapping;
     }
@@ -371,7 +351,7 @@ public final class ProjectionController {
         } else {
             return Optional.empty();
         }
-        return Optional.of(new BlueprintData.Anchor(world.dimension().identifier(), origin, rotation));
+        return Optional.of(new BlueprintData.Anchor(world.dimension().location(), origin, rotation));
     }
 
     public static void clearLockedAnchor() {
@@ -389,15 +369,16 @@ public final class ProjectionController {
         return hit == null ? null : layout.buildOrigin(hit.getBlockPos().relative(hit.getDirection()), hit.getDirection(), rotation);
     }
 
-    public static boolean handleProjectionKey(KeyEvent key, int action) {
+    public static boolean handleProjectionKey(int key, int scanCode, int action) {
         var mc = Minecraft.getInstance();
         if (!active || mc.level != world || mc.screen != null || lockKey == null || cancelKey == null) return false;
-        boolean confirm = printer == null && lockKey.matches(key);
-        boolean cancel = cancelKey.matches(key);
-        boolean rotate = printer == null && !locked && rotateKey != null && rotateKey.matches(key);
-        boolean toggleSlice = sliceKey != null && sliceKey.matches(key);
-        boolean stepDown = !toggleSlice && sliceMode && key.key() == GLFW.GLFW_KEY_LEFT_BRACKET;
-        boolean stepUp = !toggleSlice && sliceMode && key.key() == GLFW.GLFW_KEY_RIGHT_BRACKET;
+        var input = InputConstants.getKey(key, scanCode);
+        boolean confirm = printer == null && lockKey.isActiveAndMatches(input);
+        boolean cancel = cancelKey.isActiveAndMatches(input);
+        boolean rotate = printer == null && !locked && rotateKey != null && rotateKey.isActiveAndMatches(input);
+        boolean toggleSlice = sliceKey != null && sliceKey.isActiveAndMatches(input);
+        boolean stepDown = !toggleSlice && sliceMode && key == GLFW.GLFW_KEY_LEFT_BRACKET;
+        boolean stepUp = !toggleSlice && sliceMode && key == GLFW.GLFW_KEY_RIGHT_BRACKET;
         if (!confirm && !cancel && !rotate && !toggleSlice && !stepDown && !stepUp) return false;
         if (action == GLFW.GLFW_PRESS) {
             if (cancel) clear();
@@ -412,10 +393,10 @@ public final class ProjectionController {
         return action != GLFW.GLFW_RELEASE;
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onMouseScroll(InputEvent.MouseScrollingEvent event) {
         var mc = Minecraft.getInstance();
-        if (!active || !sliceMode || mc.level != world || mc.screen != null || !mc.hasAltDown()) return;
+        if (!active || !sliceMode || mc.level != world || mc.screen != null || !Screen.hasAltDown()) return;
         double dy = event.getScrollDeltaY();
         if (dy == 0.0) return;
         stepSlice(dy > 0 ? 1 : -1);
@@ -430,7 +411,7 @@ public final class ProjectionController {
             if (layout != null) {
                 var newOrigin = layout.buildOrigin(hit.getBlockPos().relative(hit.getDirection()), hit.getDirection(), rotation);
                 var target = aimTarget;
-                ClientPacketDistributor.sendToServer(PrinterControlRequest.setAnchor(target.getBlockPos(), newOrigin, rotation));
+                PacketDistributor.sendToServer(PrinterControlRequest.setAnchor(target.getBlockPos(), newOrigin, rotation));
                 previewPrinter(target);
             }
             return;
@@ -563,8 +544,8 @@ public final class ProjectionController {
             }
         }
         if (openKey != null && openKey.consumeClick() && client.level != null) {
-            if (active && manualAcceleratorMode) JEIPlugin.openAcceleratorSimulator();
-            else JEIPlugin.openSimulator();
+            if (active && manualAcceleratorMode) RecipeViewer.openAcceleratorSimulator();
+            else RecipeViewer.openSimulator();
         }
         boolean requestedRotation = rotateKey != null && rotateKey.consumeClick();
         if (!active) return;
@@ -659,9 +640,9 @@ public final class ProjectionController {
             if (!level.hasChunkAt(worldPos)) continue;
 
             Block expected = blockCache.computeIfAbsent(plan.blockId(), id -> {
-                Identifier parsed = Identifier.tryParse(id);
+                ResourceLocation parsed = ResourceLocation.tryParse(id);
                 return parsed == null || !BuiltInRegistries.BLOCK.containsKey(parsed)
-                        ? null : BuiltInRegistries.BLOCK.getValue(parsed);
+                        ? null : BuiltInRegistries.BLOCK.get(parsed);
             });
             if (expected == null) continue;
 
@@ -677,7 +658,7 @@ public final class ProjectionController {
             if (observedPresentBlocks.add(worldPos)) {
                 Map<String, String> targetProps = plan.properties();
                 if (!targetProps.isEmpty() && !PlacementStates.matchesWorldState(current, expected, plan)) {
-                    ClientPacketDistributor.sendToServer(new GhostOrientRequest(worldPos, plan.blockId(), targetProps));
+                    PacketDistributor.sendToServer(new GhostOrientRequest(worldPos, plan.blockId(), targetProps));
                     sent++;
                 }
             }
@@ -796,8 +777,8 @@ public final class ProjectionController {
                                        BlockPos.MutableBlockPos cursor, Map<String, Block> blockCache) {
         cursor.set(anchor.getX() + block.x(), anchor.getY() + block.y(), anchor.getZ() + block.z());
         var expected = blockCache.computeIfAbsent(block.blockId(), id -> {
-            var parsed = Identifier.tryParse(id);
-            return parsed == null ? null : BuiltInRegistries.BLOCK.getValue(parsed);
+            var parsed = ResourceLocation.tryParse(id);
+            return parsed == null ? null : BuiltInRegistries.BLOCK.get(parsed);
         });
         if (expected == null) return false;
         if (!level.hasChunkAt(cursor)) return true;
@@ -865,13 +846,15 @@ public final class ProjectionController {
     }
 
     private static boolean migrateKey(KeyMapping mapping, int oldDefault) {
-        if (!mapping.getKey().equals(InputConstants.Type.KEYSYM.getOrCreate(oldDefault))) return false;
+        if (mapping.getKeyModifier() != mapping.getDefaultKeyModifier()
+                || !mapping.getKey().equals(InputConstants.Type.KEYSYM.getOrCreate(oldDefault))) return false;
         mapping.setKey(mapping.getDefaultKey());
         return true;
     }
 
     @SubscribeEvent
-    public static void render(RenderLevelStageEvent.AfterLevel event) {
+    public static void render(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
         if (!active || world == null || Minecraft.getInstance().level != world) return;
         var selected = activeLayout();
         if (selected == null) return;
@@ -883,7 +866,7 @@ public final class ProjectionController {
         var anchor = activeAnchor(selected);
         if (anchor == null) return;
         if (printer == null) refreshManualPlacements();
-        var camera = Minecraft.getInstance().gameRenderer.getMainCamera().position();
+        var camera = event.getCamera().getPosition();
         var pose = event.getPoseStack();
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         var selectedRotation = activeRotation();
@@ -914,8 +897,8 @@ public final class ProjectionController {
                 cursor.set(anchor.getX() + block.x(), anchor.getY() + block.y(), anchor.getZ() + block.z());
                 if (!world.hasChunkAt(cursor)) continue;
                 var expected = blockCache.computeIfAbsent(block.blockId(), id -> {
-                    var parsed = Identifier.tryParse(id);
-                    return parsed == null ? null : BuiltInRegistries.BLOCK.getValue(parsed);
+                    var parsed = ResourceLocation.tryParse(id);
+                    return parsed == null ? null : BuiltInRegistries.BLOCK.get(parsed);
                 });
                 if (expected == null) continue;
                 var current = world.getBlockState(cursor);
@@ -945,31 +928,29 @@ public final class ProjectionController {
             if (!ghosts.isEmpty()) {
                 drawGhostBlocks(buffers, pose, ghosts);
             }
-            var linesType = projectionLines();
-            var out = buffers.getBuffer(linesType);
             if (tooBigForBlocks) {
-                box(out, pose.last(), 0, 0, 0, outerW, outerH, outerL, 0x9099DDF8);
+                box(buffers, pose.last(), 0, 0, 0, outerW, outerH, outerL, 0x9099DDF8);
                 if (!selected.isAccelerator() && (!slicing || targetSliceY == 1)) {
                     for (var b : selected.layerPlacements(1, selectedRotation, selectedMirror)) {
                         if (ReactorLayout.CONTROLLER.equals(b.blockId())) {
-                            box(out, pose.last(), b.x(), b.y(), b.z(), b.x() + 1f, b.y() + 1f, b.z() + 1f, 0xFFFFD258, 2.5f);
+                            box(buffers, pose.last(), b.x(), b.y(), b.z(), b.x() + 1f, b.y() + 1f, b.z() + 1f, 0xFFFFD258, 2.5f);
                             break;
                         }
                     }
                 }
             } else if (renderBlocks.size() > GHOST_LIMIT) {
-                drawBlocks(out, pose, renderBlocks);
+                drawBlocks(buffers, pose, renderBlocks);
             } else if (ghosts.isEmpty()) {
-                box(out, pose.last(), 0, 0, 0, outerW, outerH, outerL,
+                box(buffers, pose.last(), 0, 0, 0, outerW, outerH, outerL,
                         slicing ? 0x3099DDF8 : 0x9057E09B, slicing ? 1f : 1.5f);
             } else {
-                box(out, pose.last(), -0.01f, -0.01f, -0.01f, outerW + 0.01f, outerH + 0.01f,
+                box(buffers, pose.last(), -0.01f, -0.01f, -0.01f, outerW + 0.01f, outerH + 0.01f,
                         outerL + 0.01f, slicing ? 0x3099DDF8 : 0x4599DDF8, 1f);
                 for (var g : ghosts) {
                     if (ReactorLayout.CONTROLLER.equals(g.placement().blockId())
                             || AcceleratorParts.CONTROLLER_BLOCK.equals(g.placement().blockId())) {
                         var b = g.placement();
-                        box(out, pose.last(), b.x() - 0.01f, b.y() - 0.01f, b.z() - 0.01f,
+                        box(buffers, pose.last(), b.x() - 0.01f, b.y() - 0.01f, b.z() - 0.01f,
                                 b.x() + 1.01f, b.y() + 1.01f, b.z() + 1.01f, 0xD0FFD258, 2f);
                     }
                 }
@@ -977,62 +958,40 @@ public final class ProjectionController {
             if (slicing) {
                 int frameColor = (!tooBigForBlocks && renderBlocks.size() <= GHOST_LIMIT && ghosts.isEmpty())
                         ? 0xC057E09B : 0xD05CE1E6;
-                box(out, pose.last(), -0.02f, targetSliceY - 0.01f, -0.02f,
+                box(buffers, pose.last(), -0.02f, targetSliceY - 0.01f, -0.02f,
                         outerW + 0.02f, targetSliceY + 1.01f, outerL + 0.02f, frameColor, 2f);
             }
             var manualObs = printer != null
                     ? (printer.report() == null ? null : printer.report().obstruction())
                     : (manualInspection == null || !anchor.equals(manualInspection.origin()) ? null : manualInspection.obstruction());
             if (!obstructions.isEmpty()) {
-                for (var obs : obstructions) drawObstruction(out, pose, anchor, obs);
+                for (var obs : obstructions) drawObstruction(buffers, pose, anchor, obs);
             } else if (manualObs != null && (!slicing || manualObs.getY() - anchor.getY() == targetSliceY)) {
-                drawObstruction(out, pose, anchor, manualObs);
+                drawObstruction(buffers, pose, anchor, manualObs);
             }
-            buffers.endBatch(linesType);
+            buffers.endLastBatch();
         } finally {
             pose.popPose();
         }
     }
 
-    private static void drawGhostBlocks(net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers,
-                                        PoseStack pose, List<GhostBlock> ghosts) {
-        var models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
-        var modelCache = new HashMap<BlockState, List<BlockStateModelPart>>();
-        var ghostType = RenderTypes.entityTranslucent(TextureAtlas.LOCATION_BLOCKS);
+    private static void drawGhostBlocks(MultiBufferSource.BufferSource buffers, PoseStack pose, List<GhostBlock> ghosts) {
+        var modelCache = new HashMap<BlockState, List<AssemblyPreview.ShadedQuad>>();
+        var ghostType = RenderType.entityTranslucent(TextureAtlas.LOCATION_BLOCKS);
         var output = buffers.getBuffer(ghostType);
-        var quadInstance = new QuadInstance();
-        quadInstance.setLightCoords(LightCoordsUtil.FULL_BRIGHT);
-        quadInstance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
         for (var entry : ghosts) {
             var b = entry.placement();
-            var parts = modelCache.computeIfAbsent(entry.state(), s -> {
-                var baked = new ArrayList<BlockStateModelPart>();
-                models.get(s).collectParts(RandomSource.create(42), baked);
-                return List.copyOf(baked);
-            });
+            var quads = modelCache.computeIfAbsent(entry.state(), AssemblyPreview.Shading.GHOST::bake);
             pose.pushPose();
             pose.translate(b.x() + 0.002f, b.y() + 0.002f, b.z() + 0.002f);
             pose.scale(0.996f, 0.996f, 0.996f);
-            for (var part : parts) {
-                quadInstance.setColor(entry.alphaTint());
-                for (var quad : part.getQuads(null)) output.putBakedQuad(pose.last(), quad, quadInstance);
-                for (var face : Direction.values()) {
-                    quadInstance.setColor(switch (face) {
-                        case UP -> 0xFFFFFFFF;
-                        case DOWN -> 0xFF999999;
-                        case EAST, WEST -> 0xFFC8C8C8;
-                        case NORTH, SOUTH -> 0xFFE2E2E2;
-                    });
-                    quadInstance.multiplyColor(entry.alphaTint());
-                    for (var quad : part.getQuads(face)) output.putBakedQuad(pose.last(), quad, quadInstance);
-                }
-            }
+            for (var quad : quads) quad.draw(output, pose.last(), entry.alphaTint());
             pose.popPose();
         }
         buffers.endBatch(ghostType);
     }
 
-    private static void drawBlocks(VertexConsumer out, PoseStack pose, List<ReactorLayout.Placement> blocks) {
+    private static void drawBlocks(MultiBufferSource.BufferSource buffers, PoseStack pose, List<ReactorLayout.Placement> blocks) {
         for (var block : blocks) {
             int color = switch (block.blockId()) {
                 case ReactorLayout.WALL -> 0x558ABAD8;
@@ -1044,32 +1003,24 @@ public final class ProjectionController {
                 case AcceleratorParts.COLLECTOR_BLOCK -> 0xD0D95BFF;
                 default -> 0xA0DEE9F0;
             };
-            box(out, pose.last(), block.x() + .02f, block.y() + .02f, block.z() + .02f,
+            box(buffers, pose.last(), block.x() + .02f, block.y() + .02f, block.z() + .02f,
                     block.x() + .98f, block.y() + .98f, block.z() + .98f, color);
         }
     }
 
-    private static void drawObstruction(VertexConsumer out, PoseStack pose, BlockPos origin, BlockPos obstruction) {
+    private static void drawObstruction(MultiBufferSource.BufferSource buffers, PoseStack pose, BlockPos origin, BlockPos obstruction) {
         int x = obstruction.getX() - origin.getX(), y = obstruction.getY() - origin.getY(), z = obstruction.getZ() - origin.getZ();
-        box(out, pose.last(), x - .05f, y - .05f, z - .05f, x + 1.05f, y + 1.05f, z + 1.05f, 0xFFFF414A, 3f);
+        box(buffers, pose.last(), x - .05f, y - .05f, z - .05f, x + 1.05f, y + 1.05f, z + 1.05f, 0xFFFF414A, 3f);
     }
 
-    private static void box(VertexConsumer out, PoseStack.Pose pose, float x, float y, float z, float xx, float yy, float zz, int color) {
-        box(out, pose, x, y, z, xx, yy, zz, color, 1f);
+    private static void box(MultiBufferSource.BufferSource buffers, PoseStack.Pose pose,
+                            float x, float y, float z, float xx, float yy, float zz, int color) {
+        box(buffers, pose, x, y, z, xx, yy, zz, color, 1f);
     }
 
-    private static void box(VertexConsumer out, PoseStack.Pose pose, float x, float y, float z, float xx, float yy, float zz, int color, float width) {
-        for (float a : new float[]{y, yy}) for (float b : new float[]{z, zz})
-            line(out, pose, x, a, b, xx, a, b, 1, 0, 0, color, width);
-        for (float a : new float[]{x, xx}) for (float b : new float[]{z, zz})
-            line(out, pose, a, y, b, a, yy, b, 0, 1, 0, color, width);
-        for (float a : new float[]{x, xx}) for (float b : new float[]{y, yy})
-            line(out, pose, a, b, z, a, b, zz, 0, 0, 1, color, width);
-    }
-
-    private static void line(VertexConsumer out, PoseStack.Pose pose, float x, float y, float z, float xx, float yy, float zz,
-                             float nx, float ny, float nz, int color, float width) {
-        out.addVertex(pose, x, y, z).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(width);
-        out.addVertex(pose, xx, yy, zz).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(width);
+    private static void box(MultiBufferSource.BufferSource buffers, PoseStack.Pose pose,
+                            float x, float y, float z, float xx, float yy, float zz, int color, float width) {
+        var out = buffers.getBuffer(AssemblyPreview.lineType(width, false));
+        AssemblyPreview.drawCubeOutline(out, pose, x, y, z, xx, yy, zz, color);
     }
 }

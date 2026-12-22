@@ -107,5 +107,5 @@ public final class ClientRuntimeConfig {
         return snapshot.collisionRecipes();
     }
 
-    public static String latestCompatible() { return "2.0.0-exp17"; }
+    public static String latestCompatible() { return "1.2.14"; }
 }

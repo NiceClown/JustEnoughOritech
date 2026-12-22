@@ -5,7 +5,6 @@ import com.justenoughoritech.sim.ReactorConfig;
 import com.justenoughoritech.sim.ReactorInputs;
 import com.justenoughoritech.sim.ReactorParts;
 import com.justenoughoritech.sim.ReactorSimulation;
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,7 +68,7 @@ class BlueprintLibraryTest {
                 assertTrue(resolved.validationErrors(cfg.maxSize()).isEmpty(),
                         "Preset invalid under maxSize=" + cfg.maxSize() + ": " + entry.name());
                 var sim = new ReactorSimulation(resolved, cfg,
-                        new ReactorInputs.Fuel(ItemStack.EMPTY, 40_000), ItemStack.EMPTY);
+                        new ReactorInputs.Fuel(null, 40_000), null);
                 sim.start();
                 for (int tick = 0; tick < 5_000 && sim.status() == ReactorSimulation.Status.RUNNING; tick++) {
                     sim.tick();

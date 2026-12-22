@@ -6,7 +6,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -28,7 +28,7 @@ public record WriteBlueprintRequest(PrinterLayout layout, Optional<BlueprintData
     }
 
     public static final Type<WriteBlueprintRequest> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "write_blueprint"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "write_blueprint"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, WriteBlueprintRequest> CODEC = StreamCodec.of(
             (buf, req) -> {
@@ -61,21 +61,21 @@ public record WriteBlueprintRequest(PrinterLayout layout, Optional<BlueprintData
                 ? (settings.acceleratorCompatible() && request.layout().resolveAccelerator() != null)
                 : (settings.compatible() && request.layout().resolve(settings.maxSize()) != null);
         if (!valid) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_invalid"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.printer_invalid"), true);
             return;
         }
         if (!player.isCreative() && !consumePaper(player.getInventory())) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_need_paper"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.blueprint_need_paper"), true);
             return;
         }
         var stack = new ItemStack(PrinterContent.BLUEPRINT.get());
         stack.set(PrinterContent.BLUEPRINT_DATA.get(), new BlueprintData(request.layout(), request.anchor(), request.name()));
         player.getInventory().placeItemBackInInventory(stack);
-        player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_written"));
+        player.displayClientMessage(Component.translatable("gui.just_enough_oritech.blueprint_written"), true);
     }
 
     private static boolean consumePaper(Inventory inventory) {
-        for (int i = 0; i < 36; i++) {
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
             var item = inventory.getItem(i);
             if (item.is(Items.PAPER) && !item.isEmpty()) {
                 inventory.removeItem(i, 1);

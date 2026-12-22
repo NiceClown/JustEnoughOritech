@@ -1,14 +1,12 @@
 package com.justenoughoritech.network;
 
 import com.justenoughoritech.accel.AcceleratorConfig;
-import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -36,14 +34,14 @@ import java.util.function.Supplier;
 /** Reads Oritech runtime config, server recipes and tags without linking to Oritech's Java API. */
 public final class ServerConfigReader {
     static final List<String> REQUIRED_BLOCKS = List.of(
-            "nuclear_reactor_controller", "reactor_wall", "reactor_fuel_port",
-            "reactor_coolant_absorber_port", "reactor_energy_port", "reactor_rod",
-            "reactor_heat_pipe", "reactor_heat_absorber", "reactor_heat_vent", "reactor_neutron_reflector"
+            "reactor_controller", "reactor_wall", "reactor_fuel_port",
+            "reactor_absorber_port", "reactor_energy_port", "reactor_rod",
+            "reactor_heat_pipe", "reactor_condenser", "reactor_vent", "reactor_reflector"
     );
 
     static final List<String> REQUIRED_ACCELERATOR_BLOCKS = List.of(
-            "particle_accelerator", "accelerator_ring", "accelerator_motor",
-            "accelerator_sensor", "tachyon_absorber"
+            "accelerator_controller", "accelerator_ring", "accelerator_motor",
+            "accelerator_sensor", "particle_collector_block"
     );
 
     record ConfigValues(int maxSize, int rfPerPulse, int absorberRate, int ventBaseRate,
@@ -62,7 +60,7 @@ public final class ServerConfigReader {
         }
         Class<?> configClass;
         try {
-            configClass = Class.forName("rearth.oritech.config.OritechConfig");
+            configClass = Class.forName("rearth.oritech.init.OritechConfig");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
             return unavailablePayload(version, "gui.just_enough_oritech.missing_data");
         }
@@ -149,19 +147,19 @@ public final class ServerConfigReader {
         );
     }
 
-    /** Probes Oritech's {@code AcceleratorParticleLogic.getParticleBendDist(1f, 2f)} to detect exp17+ vs exp12–16. */
+    /** Probes Oritech's {@code AcceleratorParticleLogic.getParticleBendDist(1f, 2f)} to detect the active bend formula. */
     static boolean probeBendTripleMin() {
         try {
             Class<?> logic = Class.forName(PhysicsCompatibility.ACCELERATOR_LOGIC_CLASS);
             Method method = logic.getMethod("getParticleBendDist", float.class, float.class);
             Object result = method.invoke(null, 1.0f, 2.0f);
             if (result instanceof Number num) {
-                // exp12-16 returns 1 + 2 = 3.0; exp17+ returns 3*min(1,2) + max(1,2) = 5.0
+                // 1.2.13 adds the distances (3). The triple-minimum formula yields 5.
                 return num.floatValue() > 3.5f;
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
         }
-        return true;
+        return false;
     }
 
     /** Hard validation for reactor compatibility (soft hash mismatch is handled separately via {@code reactorPhysicsVerified}). */
@@ -254,18 +252,13 @@ public final class ServerConfigReader {
         for (Object recipe : recipes) {
             if (recipe == null) continue;
             if (!Objects.equals(invokePublic(recipe, "getType"), reactorType)) continue;
-            Object rawInputs = invokePublic(recipe, "itemInputs");
-            Object rawFluid = invokePublic(recipe, "fluidInput");
-            Object rawDuration = invokePublic(recipe, "time");
+            Object rawInputs = invokePublic(recipe, "getInputs");
+            Object rawDuration = invokePublic(recipe, "getTime");
             if (!(rawDuration instanceof Number number))
                 throw new IllegalArgumentException("Expected numeric reactor recipe duration");
             int duration = number.intValue();
             if (!(rawInputs instanceof List<?> inputs) || inputs.size() != 1 || duration <= 0) continue;
-            if (rawFluid instanceof Optional<?> optional) {
-                if (optional.isPresent()) continue;
-            } else if (rawFluid != null) {
-                continue;
-            }
+            if (hasNonEmptyFluidInput(recipe)) continue;
             List<String> ids = ingredientItemIds.apply(inputs.getFirst());
             if (ids == null) continue;
             for (String id : ids) {
@@ -291,9 +284,9 @@ public final class ServerConfigReader {
             if (entry == null || entry.getValue() == null) continue;
             Object recipe = entry.getValue();
             if (!Objects.equals(invokePublic(recipe, "getType"), collisionType)) continue;
-            Object rawInputs = invokePublic(recipe, "itemInputs");
-            Object rawResults = invokePublic(recipe, "itemResults");
-            Object rawEnergy = invokePublic(recipe, "time");
+            Object rawInputs = invokePublic(recipe, "getInputs");
+            Object rawResults = invokePublic(recipe, "getResults");
+            Object rawEnergy = invokePublic(recipe, "getTime");
             if (!(rawEnergy instanceof Number num)) continue;
             int energy = num.intValue();
             if (energy <= 0) continue;
@@ -325,11 +318,10 @@ public final class ServerConfigReader {
     }
 
     private static boolean hasNonEmptyFluidInput(Object recipe) throws ReflectiveOperationException {
-        Method method = findAccessibleMethod(recipe.getClass(), recipe, "fluidInput");
-        if (method == null) return false;
-        Object rawFluid = method.invoke(recipe);
-        if (rawFluid instanceof Optional<?> optional) return optional.isPresent();
-        return rawFluid != null;
+        // Oritech 1.2.13 copies EMPTY via withAmount(0). Its isEmpty() checks identity,
+        // so only the amount reliably distinguishes item-only recipes after decoding.
+        Object fluid = invokePublic(recipe, "getFluidInput");
+        return fluid != null && !Long.valueOf(0L).equals(invokePublic(fluid, "amount"));
     }
 
     private static List<String> cleanIds(List<String> raw) {
@@ -355,10 +347,7 @@ public final class ServerConfigReader {
 
     private static Optional<RecipeType<?>> readRecipeTypeField(Class<?> recipeContentClass, String fieldName)
             throws ReflectiveOperationException {
-        Object supplier = recipeContentClass.getField(fieldName).get(null);
-        if (!(supplier instanceof Supplier<?> s))
-            throw new IllegalStateException("Expected Supplier for RecipeContent." + fieldName);
-        Object rawType = s.get();
+        Object rawType = recipeContentClass.getField(fieldName).get(null);
         return rawType instanceof RecipeType<?> type ? Optional.of(type) : Optional.empty();
     }
 
@@ -387,7 +376,7 @@ public final class ServerConfigReader {
         var matching = new ArrayList<Map.Entry<String, Object>>();
         for (RecipeHolder<?> holder : manager.getRecipes()) {
             if (Objects.equals(holder.value().getType(), expectedType)) {
-                matching.add(Map.entry(holder.id().identifier().toString(), holder.value()));
+                matching.add(Map.entry(holder.id().toString(), holder.value()));
             }
         }
         matching.sort(Comparator.comparing(Map.Entry::getKey));
@@ -400,9 +389,9 @@ public final class ServerConfigReader {
         if (!(rawIngredient instanceof Ingredient ingredient)) return List.of();
         try {
             var ids = new ArrayList<String>();
-            for (Holder<Item> item : ingredient.items().toList()) {
-                if (item == null || item.value() == Items.AIR) continue;
-                Identifier key = BuiltInRegistries.ITEM.getKey(item.value());
+            for (ItemStack stack : ingredient.getItems()) {
+                if (stack == null || stack.isEmpty()) continue;
+                ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
                 if (key != null && !key.equals(BuiltInRegistries.ITEM.getDefaultKey())) ids.add(key.toString());
             }
             return ids;
@@ -412,15 +401,8 @@ public final class ServerConfigReader {
     }
 
     private static OutputSpec extractOutputSpec(Object rawResult) {
-        if (rawResult instanceof ItemStackTemplate template) {
-            Item item = template.item().value();
-            if (item == Items.AIR) return null;
-            Identifier key = BuiltInRegistries.ITEM.getKey(item);
-            if (key == null || key.equals(BuiltInRegistries.ITEM.getDefaultKey())) return null;
-            return new OutputSpec(key.toString(), Math.max(1, template.count()));
-        }
         if (rawResult instanceof ItemStack stack && !stack.isEmpty()) {
-            Identifier key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (key == null || key.equals(BuiltInRegistries.ITEM.getDefaultKey())) return null;
             return new OutputSpec(key.toString(), Math.max(1, stack.getCount()));
         }
@@ -452,22 +434,22 @@ public final class ServerConfigReader {
                 item -> item == Items.AIR,
                 (item, tag) -> new ItemStack(item).is((TagKey<Item>) tag),
                 item -> {
-                    Identifier key = BuiltInRegistries.ITEM.getKey(item);
+                    ResourceLocation key = BuiltInRegistries.ITEM.getKey(item);
                     return key == null ? null : key.toString();
                 }
         );
     }
 
-    static boolean hasRequiredBlocks(Predicate<Identifier> containsBlock) {
+    static boolean hasRequiredBlocks(Predicate<ResourceLocation> containsBlock) {
         for (String id : REQUIRED_BLOCKS) {
-            if (!containsBlock.test(Identifier.fromNamespaceAndPath("oritech", id))) return false;
+            if (!containsBlock.test(ResourceLocation.fromNamespaceAndPath("oritech", id))) return false;
         }
         return true;
     }
 
-    static boolean hasRequiredAcceleratorBlocks(Predicate<Identifier> containsBlock) {
+    static boolean hasRequiredAcceleratorBlocks(Predicate<ResourceLocation> containsBlock) {
         for (String id : REQUIRED_ACCELERATOR_BLOCKS) {
-            if (!containsBlock.test(Identifier.fromNamespaceAndPath("oritech", id))) return false;
+            if (!containsBlock.test(ResourceLocation.fromNamespaceAndPath("oritech", id))) return false;
         }
         return true;
     }

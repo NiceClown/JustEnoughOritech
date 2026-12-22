@@ -269,7 +269,7 @@ class AcceleratorRedstoneAndCameraTest {
                     "oritech:particle/nether_star", List.of("oritech:heisenberg_compensator"), List.of("oritech:overcharged_crystal"),
                     "minecraft:nether_star", 1, 15_000);
             var payload = new ReactorConfigPayload(
-                    "2.0.0-exp17", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
+                    "1.2.13", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
                     true, 100, List.of(), List.of(), "",
                     true, true, "", AcceleratorConfig.DEFAULT,
                     List.of(starterRecipe, netherStarRecipe));
@@ -320,7 +320,7 @@ class AcceleratorRedstoneAndCameraTest {
             // FTB Evolution 2 config override (endPortalRequiredSpeed = 15000 -> 15001 J)
             var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
             var ftb2Payload = new ReactorConfigPayload(
-                    "2.0.0-exp17", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
+                    "1.2.13", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
                     true, 0, List.of(), List.of(), "",
                     true, true, "", ftb2Cfg,
                     List.of(starterRecipe, netherStarRecipe));
@@ -517,7 +517,7 @@ class AcceleratorRedstoneAndCameraTest {
                     "minecraft:nether_star", 1, 15_000);
             var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
             var payload = new ReactorConfigPayload(
-                    "2.0.0-exp17", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
+                    "1.2.13", true, true, 14, 38, 16, 4, 100, 4000, 400, 75_000,
                     true, 0, List.of(), List.of(), "",
                     true, true, "", ftb2Cfg,
                     List.of(starterRecipe, netherStarRecipe));
@@ -586,7 +586,7 @@ class AcceleratorRedstoneAndCameraTest {
         boolean origPrefRs = ClientPreferences.INSTANCE.autoDesignRedstone();
         try {
             var payload = new ReactorConfigPayload(
-                    "2.0.0-exp17", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
+                    "1.2.13", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
                     true, 100, List.of(), List.of(), "",
                     true, true, "", AcceleratorConfig.DEFAULT, List.of());
             ClientRuntimeConfig.accept(payload);
@@ -639,7 +639,7 @@ class AcceleratorRedstoneAndCameraTest {
                     List.of("minecraft:coal", "minecraft:charcoal"),
                     "minecraft:diamond", 1, 500);
             var payload = new ReactorConfigPayload(
-                    "2.0.0-exp17", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
+                    "1.2.13", true, true, 66, 128, 16, 4, 100, 2000, 200, 100,
                     true, 100, List.of(), List.of(), "",
                     true, true, "", AcceleratorConfig.DEFAULT, List.of(coalRecipe));
             ClientRuntimeConfig.accept(payload);

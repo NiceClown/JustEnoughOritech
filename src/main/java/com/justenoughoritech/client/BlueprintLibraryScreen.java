@@ -3,10 +3,10 @@ package com.justenoughoritech.client;
 import com.justenoughoritech.printer.BlueprintData;
 import com.justenoughoritech.printer.PrinterContent;
 import com.justenoughoritech.printer.PrinterLayout;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.Util;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -32,6 +32,7 @@ final class BlueprintLibraryScreen extends Screen {
     private final TextViewport text = new TextViewport();
     private Tab tab = Tab.PRESETS;
     private int left, top, selected = -1, offset;
+    private long lastRowClick;
     private EditBox nameBox;
     private OritechButton presetsTab, savedTab, inventoryTab, saveBtn, loadBtn, deleteBtn;
     private Component status = Component.empty();
@@ -257,19 +258,23 @@ final class BlueprintLibraryScreen extends Screen {
     private int listBottom() { return top + 45 + ROWS * ROW_H + 4; }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && event.x() >= left + 8 && event.x() < left + PANEL_W - 8
-                && event.y() >= listTop() + 2 && event.y() < listBottom() - 2) {
-            int rowIdx = offset + ((int) event.y() - (listTop() + 2)) / ROW_H;
+    public boolean mouseClicked(double x, double y, int button) {
+        if (button == 0 && x >= left + 8 && x < left + PANEL_W - 8
+                && y >= listTop() + 2 && y < listBottom() - 2) {
+            int rowIdx = offset + ((int) y - (listTop() + 2)) / ROW_H;
             var list = rows();
             if (rowIdx >= 0 && rowIdx < list.size()) {
+                long now = Util.getMillis();
+                boolean doubleClick = selected == rowIdx && lastRowClick != 0 && now - lastRowClick < DOUBLE_CLICK_THRESHOLD_MS;
+                lastRowClick = doubleClick ? 0 : now;
                 selected = rowIdx;
                 updateButtonStates();
                 if (doubleClick) loadSelected();
                 return true;
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        lastRowClick = 0;
+        return super.mouseClicked(x, y, button);
     }
 
     @Override
@@ -293,7 +298,7 @@ final class BlueprintLibraryScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, 0xA8101216);
         OritechTheme.panel(g, left, top, PANEL_W, PANEL_H);
         OritechTheme.headerBar(g, left + 1, top + 1, PANEL_W - 2, 19);
@@ -313,7 +318,7 @@ final class BlueprintLibraryScreen extends Screen {
                 int ry = ly + 2 + r * ROW_H;
                 if (idx == selected) {
                     g.fill(lx + 2, ry, lx + lw - 8, ry + ROW_H - 1, 0x55D18B33);
-                    g.outline(lx + 2, ry, lw - 10, ROW_H - 1, OritechTheme.ORANGE_BRIGHT);
+                    g.renderOutline(lx + 2, ry, lw - 10, ROW_H - 1, OritechTheme.ORANGE_BRIGHT);
                 }
                 text.line(g, font, Component.literal(row.title()), lx + 6, ry + 3, lw - 96,
                         idx == selected ? OritechTheme.TEXT_LIGHT : OritechTheme.TEXT_MUTED, false);
@@ -333,6 +338,5 @@ final class BlueprintLibraryScreen extends Screen {
         text.line(g, font, tr("library.name"), left + 8, top + 157, 224, OritechTheme.TEXT_DARK, false);
         text.line(g, font, status, left + 8, top + 211, PANEL_W - 16,
                 statusError ? OritechTheme.STATUS_ALERT_DARK : OritechTheme.STATUS_OK_DARK, false);
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
     }
 }

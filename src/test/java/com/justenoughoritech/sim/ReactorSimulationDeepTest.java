@@ -1,7 +1,6 @@
 package com.justenoughoritech.sim;
 
 import com.justenoughoritech.network.ReactorConfigPayload;
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -33,14 +32,14 @@ class ReactorSimulationDeepTest {
     }
 
     private static ReactorInputs.Fuel fuel(int duration) {
-        return new ReactorInputs.Fuel(ItemStack.EMPTY, duration);
+        return new ReactorInputs.Fuel(null, duration);
     }
 
     @Test
     void defaultConfigMatchesOritechInteriorLimits() {
         var def = ReactorConfig.DEFAULT;
-        assertEquals(64, def.maxSize(), "Oritech default outer maxSize 66 allows 64 interior core blocks");
-        assertEquals(128, def.rfPerPulse());
+        assertEquals(62, def.maxSize(), "Oritech default outer maxSize 64 allows 62 interior core blocks");
+        assertEquals(64, def.rfPerPulse());
         assertEquals(16, def.absorberRate());
         assertEquals(4, def.ventBaseRate());
         assertEquals(100, def.ventRelativeRate());
@@ -60,24 +59,24 @@ class ReactorSimulationDeepTest {
         layout.set(0, 0, REFLECTOR);  // diagonal to DOUBLE (no effect), orthogonal to SINGLE (+1 to SINGLE)
         layout.setEnergyPorts(1);
 
-        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(10_000), null);
         // DOUBLE: 4 + 2 (reflector) + 1 (single) = 7 pulses
         // SINGLE: 1 + 2 (double) + 1 (reflector) = 4 pulses
         assertEquals(7, sim.cell(1, 1).pulses);
         assertEquals(4, sim.cell(1, 0).pulses);
-        assertEquals(11L * 128, sim.generationPerLayer());
+        assertEquals(11L * 64, sim.generationPerLayer());
         assertEquals(0, sim.generation(), "generation is 0 before first tick");
         assertEquals(4, sim.totalCells());
 
         sim.start();
         sim.tick();
-        long expectedGen = 11L * 128 * 4;
+        long expectedGen = 11L * 64 * 4;
         assertEquals(expectedGen, sim.generation());
         assertEquals(expectedGen, sim.exportRate());
 
         // Capped export when ports cannot carry full generation.
-        var cappedConfig = new ReactorConfig(64, 128, 16, 4, 100, 2000, 600, 1000, false, 2400);
-        var capped = new ReactorSimulation(layout, cappedConfig, fuel(10_000), ItemStack.EMPTY);
+        var cappedConfig = new ReactorConfig(62, 64, 16, 4, 100, 2000, 600, 1000, false, 2400);
+        var capped = new ReactorSimulation(layout, cappedConfig, fuel(10_000), null);
         capped.start();
         capped.tick();
         assertEquals(expectedGen, capped.generation());
@@ -85,10 +84,22 @@ class ReactorSimulationDeepTest {
     }
 
     @Test
+    void fuelRateAccountsForDiscardedPortRemainders() {
+        var layout = grid(1, 1, 3);
+        layout.set(0, 0, DOUBLE);
+        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(13), null);
+        sim.start();
+        for (int i = 0; i < 20; i++) sim.tick();
+        assertEquals(10, sim.fuelItems());
+        assertEquals(10.0, sim.fuelPerSecond());
+        assertEquals(1, sim.cell(0, 0).fuelRemaining());
+    }
+
+    @Test
     void exactHeatFormulaAndFuelConsumptionTiming() {
         var layout = grid(1, 1, 3);
         layout.set(0, 0, DOUBLE); // pulses=4 -> heat/tick = (4/2)*4 + 4 = 12; demand = 2*3 = 6/tick
-        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(12), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(12), null);
         sim.start();
 
         // Tick 1: fuelRemaining 0 < 6 -> fuelItems=1, fuelRemaining=12-6=6; heat=12
@@ -110,7 +121,7 @@ class ReactorSimulationDeepTest {
         var oddLayout = grid(2, 1, 1);
         oddLayout.set(0, 0, SINGLE);
         oddLayout.set(1, 0, REFLECTOR); // pulses = 2 -> 2/2*2 + 4 = 6
-        var oddSim = new ReactorSimulation(oddLayout, ReactorConfig.DEFAULT, fuel(100), ItemStack.EMPTY);
+        var oddSim = new ReactorSimulation(oddLayout, ReactorConfig.DEFAULT, fuel(100), null);
         oddSim.start();
         oddSim.tick();
         assertEquals(6, oddSim.cell(0, 0).heat);
@@ -118,7 +129,7 @@ class ReactorSimulationDeepTest {
         // Quad rod: pulses=12 -> 12/2*12 + 4 = 76
         var quadLayout = grid(1, 1, 1);
         quadLayout.set(0, 0, QUAD);
-        var quadSim = new ReactorSimulation(quadLayout, ReactorConfig.DEFAULT, fuel(100), ItemStack.EMPTY);
+        var quadSim = new ReactorSimulation(quadLayout, ReactorConfig.DEFAULT, fuel(100), null);
         quadSim.start();
         quadSim.tick();
         assertEquals(76, quadSim.cell(0, 0).heat);
@@ -129,7 +140,7 @@ class ReactorSimulationDeepTest {
         var layout = grid(1, 1, 1);
         layout.set(0, 0, QUAD); // +76 heat/tick
         var meltdownCfg = new ReactorConfig(64, 128, 16, 4, 100, 100, 3, 25_000, false, 2400);
-        var sim = new ReactorSimulation(layout, meltdownCfg, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, meltdownCfg, fuel(10_000), null);
 
         assertEquals(ReactorSimulation.Status.READY, sim.status());
         sim.tick(); // no-op while READY
@@ -170,7 +181,7 @@ class ReactorSimulationDeepTest {
 
         // Safe mode yields SAFE_COOLDOWN instead of MELTDOWN on the exact same tick.
         var safeCfg = new ReactorConfig(64, 128, 16, 4, 100, 100, 3, 25_000, true, 2400);
-        var safeSim = new ReactorSimulation(layout, safeCfg, fuel(10_000), ItemStack.EMPTY);
+        var safeSim = new ReactorSimulation(layout, safeCfg, fuel(10_000), null);
         safeSim.start();
         for (int i = 0; i < 10 && safeSim.status() == ReactorSimulation.Status.RUNNING; i++) safeSim.tick();
         assertEquals(ReactorSimulation.Status.SAFE_COOLDOWN, safeSim.status());
@@ -181,7 +192,7 @@ class ReactorSimulationDeepTest {
     void emptyLayoutStabilizesImmediatelyOnTickOne() {
         var layout = grid(2, 2, 1);
         layout.set(0, 0, VENT);
-        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(100), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(100), null);
         sim.start();
         sim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, sim.status());
@@ -197,7 +208,7 @@ class ReactorSimulationDeepTest {
         var layout = grid(2, 1, 1);
         layout.set(0, 0, SINGLE);
         layout.set(1, 0, VENT);
-        var sim = new ReactorSimulation(layout, badCfg, fuel(1000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, badCfg, fuel(1000), null);
         sim.start();
         sim.tick();
         assertTrue(sim.cell(0, 0).heat <= 4, "vent with negative base rate must never add heat");
@@ -209,7 +220,7 @@ class ReactorSimulationDeepTest {
         layout.set(0, 0, SINGLE);
         layout.set(1, 0, PIPE);
         layout.set(2, 0, VENT);
-        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, ReactorConfig.DEFAULT, fuel(10_000), null);
         assertFalse(sim.usesCoolant());
         sim.start();
         for (int i = 0; i < 100 && sim.status() == ReactorSimulation.Status.RUNNING; i++) sim.tick();
@@ -225,7 +236,7 @@ class ReactorSimulationDeepTest {
         var layout10 = grid(2, 1, 10);
         layout10.set(0, 0, DOUBLE); // +12 heat/tick -> always > 0 when absorber runs
         layout10.set(1, 0, ABSORBER); // removes 16/tick when heat > 0
-        var sim10 = new ReactorSimulation(layout10, ReactorConfig.DEFAULT, fuel(10_000), ItemStack.EMPTY);
+        var sim10 = new ReactorSimulation(layout10, ReactorConfig.DEFAULT, fuel(10_000), null);
         assertTrue(sim10.usesCoolant());
         sim10.start();
         for (int i = 0; i < 3600 && sim10.status() == ReactorSimulation.Status.RUNNING; i++) sim10.tick();
@@ -240,7 +251,7 @@ class ReactorSimulationDeepTest {
         var exactLayout = grid(2, 1, 50);
         exactLayout.set(0, 0, DOUBLE);
         exactLayout.set(1, 0, ABSORBER);
-        var exactSim = new ReactorSimulation(exactLayout, balancedCfg, fuel(10_000), ItemStack.EMPTY);
+        var exactSim = new ReactorSimulation(exactLayout, balancedCfg, fuel(10_000), null);
         exactSim.start();
         for (int i = 0; i < 3600 && exactSim.status() == ReactorSimulation.Status.RUNNING; i++) exactSim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, exactSim.status());
@@ -253,7 +264,7 @@ class ReactorSimulationDeepTest {
         halfLayout.setHeight(500, 1000);
         halfLayout.set(0, 0, DOUBLE);
         halfLayout.set(1, 0, ABSORBER);
-        var halfSim = new ReactorSimulation(halfLayout, balancedCfg, fuel(10_000), ItemStack.EMPTY);
+        var halfSim = new ReactorSimulation(halfLayout, balancedCfg, fuel(10_000), null);
         halfSim.start();
         for (int i = 0; i < 100 && halfSim.status() == ReactorSimulation.Status.RUNNING; i++) halfSim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, halfSim.status());
@@ -269,7 +280,7 @@ class ReactorSimulationDeepTest {
         dualAbs.set(0, 1, ABSORBER);
         dualAbs.set(2, 0, DOUBLE);
         dualAbs.set(2, 1, ABSORBER);
-        var dualSim = new ReactorSimulation(dualAbs, balancedCfg, fuel(10_000), ItemStack.EMPTY);
+        var dualSim = new ReactorSimulation(dualAbs, balancedCfg, fuel(10_000), null);
         dualSim.start();
         for (int i = 0; i < 100 && dualSim.status() == ReactorSimulation.Status.RUNNING; i++) dualSim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, dualSim.status());
@@ -282,7 +293,7 @@ class ReactorSimulationDeepTest {
         stall400.setHeight(400, 1000);
         stall400.set(0, 0, DOUBLE);
         stall400.set(1, 0, ABSORBER);
-        var stall400Sim = new ReactorSimulation(stall400, balancedCfg, fuel(10_000), ItemStack.EMPTY);
+        var stall400Sim = new ReactorSimulation(stall400, balancedCfg, fuel(10_000), null);
         stall400Sim.start();
         for (int i = 0; i < 5; i++) stall400Sim.tick();
         assertTrue(stall400Sim.maxHeatSeen() >= 24, "stall tick must skip cooling so heat climbs to >= 24");
@@ -294,7 +305,7 @@ class ReactorSimulationDeepTest {
         var driftLayout = grid(2, 1, 3);
         driftLayout.set(0, 0, DOUBLE);
         driftLayout.set(1, 0, ABSORBER);
-        var driftSim = new ReactorSimulation(driftLayout, balancedCfg, fuel(10_000), ItemStack.EMPTY);
+        var driftSim = new ReactorSimulation(driftLayout, balancedCfg, fuel(10_000), null);
         driftSim.start();
         for (int i = 0; i < 1500 && driftSim.status() == ReactorSimulation.Status.RUNNING; i++) driftSim.tick();
         assertEquals(ReactorSimulation.Status.RUNNING, driftSim.status(),
@@ -302,7 +313,7 @@ class ReactorSimulationDeepTest {
         assertTrue(driftSim.maxHeatSeen() >= 48, "heat should drift upward across repeated modulo stalls");
 
         // With surplus cooling margin (default absorberRate=16 > rodHeat=12), height=3 recovers after stall and stabilizes.
-        var stallRecovery = new ReactorSimulation(driftLayout, ReactorConfig.DEFAULT, fuel(10_000), ItemStack.EMPTY);
+        var stallRecovery = new ReactorSimulation(driftLayout, ReactorConfig.DEFAULT, fuel(10_000), null);
         stallRecovery.start();
         for (int i = 0; i < 3600 && stallRecovery.status() == ReactorSimulation.Status.RUNNING; i++) stallRecovery.tick();
         assertEquals(ReactorSimulation.Status.STEADY, stallRecovery.status());
@@ -318,7 +329,7 @@ class ReactorSimulationDeepTest {
         layout.set(0, 0, SINGLE);
         layout.set(1, 0, VENT);
         layout.set(2, 0, SINGLE);
-        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), null);
         sim.start();
         for (int i = 0; i < 50 && sim.status() == ReactorSimulation.Status.RUNNING; i++) sim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, sim.status(), "period-2 oscillation must stabilize rapidly");
@@ -330,7 +341,7 @@ class ReactorSimulationDeepTest {
         // Same period-2 oscillation but with maxHeat = 6 (< oscillation peak 8):
         // Unstable ticks keep resetting so it never melts down, yet checkpointPeak > maxHeat MUST block STEADY!
         var lowMaxCfg = new ReactorConfig(64, 128, 16, 8, 10_000, 6, 600, 25_000, false, 2400);
-        var overHeatOsc = new ReactorSimulation(layout, lowMaxCfg, fuel(10_000), ItemStack.EMPTY);
+        var overHeatOsc = new ReactorSimulation(layout, lowMaxCfg, fuel(10_000), null);
         overHeatOsc.start();
         for (int i = 0; i < 60 && overHeatOsc.status() == ReactorSimulation.Status.RUNNING; i++) overHeatOsc.tick();
         assertEquals(ReactorSimulation.Status.RUNNING, overHeatOsc.status(),
@@ -342,7 +353,7 @@ class ReactorSimulationDeepTest {
         var layout = grid(1, 1, 1);
         layout.set(0, 0, SINGLE); // +4 heat/tick
         var cfg = new ReactorConfig(64, 128, 16, 4, 100, 10_000, 600, 25_000, false, 2400);
-        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), null);
         sim.start();
 
         assertEquals(0, sim.heatHistory().length);
@@ -386,13 +397,13 @@ class ReactorSimulationDeepTest {
         assertEquals(ReactorParts.Kind.PIPE, ReactorParts.kind("ReactorHeatPipeBlock"));
         assertEquals(ReactorParts.Kind.ABSORBER, ReactorParts.kind("ReactorAbsorberBlock"));
         assertEquals(ReactorParts.Kind.VENT, ReactorParts.kind("ReactorHeatVentBlock"));
-        assertEquals(ReactorParts.Kind.REFLECTOR, ReactorParts.kind("ReactorNeutronReflectorBlock"));
+        assertEquals(ReactorParts.Kind.REFLECTOR, ReactorParts.kind("ReactorReflectorBlock"));
         assertEquals(ReactorParts.Kind.EMPTY, ReactorParts.kind("ReactorWallBlock"));
         assertEquals(ReactorParts.Kind.EMPTY, ReactorParts.kind(""));
         assertEquals(ReactorParts.Kind.EMPTY, ReactorParts.kind(null));
 
         assertEquals("Reactor Rod", ReactorParts.humanize("reactor_rod"));
-        assertEquals("Nuclear Reactor Controller", ReactorParts.humanize("nuclear_reactor_controller"));
+        assertEquals("Reactor Controller", ReactorParts.humanize("reactor_controller"));
         assertEquals("Leading Double", ReactorParts.humanize("__leading__double__"));
         assertEquals("", ReactorParts.humanize(""));
         assertEquals("", ReactorParts.humanize(null));
@@ -417,7 +428,7 @@ class ReactorSimulationDeepTest {
         layout.set(0, 0, QUAD);
         layout.set(1, 0, PIPE);
         var cfg = new ReactorConfig(64, 128, 16, 4, 100, 10_000, 600, 25_000, false, 2400);
-        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), null);
         sim.start();
         sim.tick();
         int rod1 = sim.cell(0, 0).heat;
@@ -438,7 +449,7 @@ class ReactorSimulationDeepTest {
         var small = grid(2, 1, 1);
         small.set(0, 0, SINGLE);
         small.set(1, 0, PIPE);
-        var smallSim = new ReactorSimulation(small, cfg, fuel(10_000), ItemStack.EMPTY);
+        var smallSim = new ReactorSimulation(small, cfg, fuel(10_000), null);
         smallSim.start();
         smallSim.tick();
         smallSim.tick();
@@ -448,7 +459,7 @@ class ReactorSimulationDeepTest {
         chain.set(0, 0, QUAD);
         chain.set(1, 0, PIPE);
         chain.set(2, 0, PIPE);
-        var chainSim = new ReactorSimulation(chain, cfg, fuel(10_000), ItemStack.EMPTY);
+        var chainSim = new ReactorSimulation(chain, cfg, fuel(10_000), null);
         chainSim.start();
         for (int t = 1; t <= 4; t++) {
             chainSim.tick();
@@ -473,7 +484,7 @@ class ReactorSimulationDeepTest {
         layout.set(0, 0, SINGLE);
         layout.set(1, 0, VENT);
         layout.set(2, 0, QUAD);
-        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, cfg, fuel(10_000), null);
         sim.start();
         for (int i = 0; i < 5; i++) sim.tick();
         // SINGLE may have been cooled at most once on tick 1 if visited before QUAD, never once QUAD > SINGLE.
@@ -487,7 +498,7 @@ class ReactorSimulationDeepTest {
         exactLayout.set(0, 0, REFLECTOR);
         exactLayout.set(1, 0, SINGLE);
         exactLayout.set(2, 0, VENT);
-        var exactSim = new ReactorSimulation(exactLayout, ReactorConfig.DEFAULT, fuel(10_000), ItemStack.EMPTY);
+        var exactSim = new ReactorSimulation(exactLayout, ReactorConfig.DEFAULT, fuel(10_000), null);
         exactSim.start();
         for (int i = 0; i < 500 && exactSim.status() == ReactorSimulation.Status.RUNNING; i++) exactSim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, exactSim.status());
@@ -507,7 +518,7 @@ class ReactorSimulationDeepTest {
         idleLayout.set(2, 0, PIPE);     // stays at heat 0
         idleLayout.set(3, 0, ABSORBER); // adjacent only to 0-heat PIPE
         var idleCfg = new ReactorConfig(64, 128, 16, 4, 100, 10_000, 600, 25_000, false, 2400);
-        var idleSim = new ReactorSimulation(idleLayout, idleCfg, fuel(10_000), ItemStack.EMPTY);
+        var idleSim = new ReactorSimulation(idleLayout, idleCfg, fuel(10_000), null);
         idleSim.start();
         for (int i = 0; i < 10; i++) idleSim.tick();
         assertEquals(0, idleSim.cell(2, 0).heat, "absorber must not cool 0-heat neighbor below 0");
@@ -518,7 +529,7 @@ class ReactorSimulationDeepTest {
         idleVent.set(0, 0, SINGLE);
         idleVent.set(2, 0, PIPE);
         idleVent.set(3, 0, VENT);
-        var idleVentSim = new ReactorSimulation(idleVent, idleCfg, fuel(10_000), ItemStack.EMPTY);
+        var idleVentSim = new ReactorSimulation(idleVent, idleCfg, fuel(10_000), null);
         idleVentSim.start();
         for (int i = 0; i < 5; i++) idleVentSim.tick();
         assertEquals(0, idleVentSim.cell(2, 0).heat);
@@ -529,7 +540,7 @@ class ReactorSimulationDeepTest {
         var eqLayout = grid(2, 1, 1);
         eqLayout.set(0, 0, SINGLE);
         eqLayout.set(1, 0, VENT);
-        var eqSim = new ReactorSimulation(eqLayout, eqCfg, fuel(10_000), ItemStack.EMPTY);
+        var eqSim = new ReactorSimulation(eqLayout, eqCfg, fuel(10_000), null);
         eqSim.start();
         for (int i = 0; i < 10 && eqSim.status() == ReactorSimulation.Status.RUNNING; i++) eqSim.tick();
         assertEquals(ReactorSimulation.Status.STEADY, eqSim.status(), "hottest == maxHeat must remain stable");
@@ -538,7 +549,7 @@ class ReactorSimulationDeepTest {
 
         // With maxHeat = 3 (< hottest 4) and maxUnstableTicks = 0: immediate meltdown on tick 1!
         var overCfg = new ReactorConfig(64, 128, 16, 4, 100, 3, 0, 25_000, false, 2400);
-        var overSim = new ReactorSimulation(eqLayout, overCfg, fuel(10_000), ItemStack.EMPTY);
+        var overSim = new ReactorSimulation(eqLayout, overCfg, fuel(10_000), null);
         overSim.start();
         overSim.tick();
         assertEquals(ReactorSimulation.Status.MELTDOWN, overSim.status());
@@ -546,17 +557,16 @@ class ReactorSimulationDeepTest {
 
         // Fuel and coolant getters return configured values.
         var f = fuel(777);
-        var gSim = new ReactorSimulation(eqLayout, eqCfg, f, ItemStack.EMPTY);
+        var gSim = new ReactorSimulation(eqLayout, eqCfg, f, null);
         assertEquals(f, gSim.fuel());
-        assertEquals(ItemStack.EMPTY, gSim.coolant());
+        assertNull(gSim.coolant());
     }
 
     @Test
     void reactorInputsAvailableAndPartsHierarchyNameEdgeCases() {
-        var validInputs = new ReactorInputs(List.of(fuel(200)), List.of(ItemStack.EMPTY), null);
-        assertTrue(validInputs.available());
-        assertFalse(new ReactorInputs(List.of(fuel(200)), List.of(ItemStack.EMPTY), "err").available());
-        assertFalse(new ReactorInputs(List.of(), List.of(ItemStack.EMPTY), null).available());
+        assertTrue(ReactorInputs.hasInputs(1, 1, null));
+        assertFalse(ReactorInputs.hasInputs(1, 1, "err"));
+        assertFalse(ReactorInputs.hasInputs(0, 1, null));
         assertFalse(new ReactorInputs(List.of(fuel(200)), List.of(), null).available());
 
         assertEquals("", ReactorParts.hierarchyName(Object.class));
@@ -585,7 +595,7 @@ class ReactorSimulationDeepTest {
         assertNotNull(fromNull.error());
 
         // Malformed payload IDs are skipped safely, yielding no_fuel instead of crashing.
-        var badPayload = new ReactorConfigPayload("2.0.0-exp14", true, 64, 128, 16, 4, 100, 2000, 600,
+        var badPayload = new ReactorConfigPayload("1.2.13", true, 64, 128, 16, 4, 100, 2000, 600,
                 25_000, false, 2400,
                 List.of(new ReactorConfigPayload.FuelOption("BAD ID:!!!", 200),
                         new ReactorConfigPayload.FuelOption("minecraft:coal", 0)),

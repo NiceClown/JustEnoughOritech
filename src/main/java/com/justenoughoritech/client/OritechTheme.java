@@ -1,6 +1,7 @@
 package com.justenoughoritech.client;
 
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
 
 /**
  * Shared Bedrock-industrial palette and surface renderers matching Oritech's GUI design language
@@ -36,7 +37,18 @@ public final class OritechTheme {
 
     private OritechTheme() {}
 
-    public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    /** In 1.21.1 scissors use screen coordinates even inside a translated or scaled GUI. */
+    static ScreenRectangle enableScissor(GuiGraphics g, int x0, int y0, int x1, int y1) {
+        var pose = g.pose().last().pose();
+        int left = (int) Math.floor(pose.m30() + pose.m00() * x0);
+        int top = (int) Math.floor(pose.m31() + pose.m11() * y0);
+        int right = (int) Math.ceil(pose.m30() + pose.m00() * x1);
+        int bottom = (int) Math.ceil(pose.m31() + pose.m11() * y1);
+        g.enableScissor(left, top, right, bottom);
+        return new ScreenRectangle(left, top, right - left, bottom - top);
+    }
+
+    public static void panel(GuiGraphics g, int x, int y, int w, int h) {
         if (w < 4 || h < 4) return;
         g.fill(x, y, x + w, y + h, BORDER_OUTER);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, PANEL_BG);
@@ -46,7 +58,7 @@ public final class OritechTheme {
         g.fill(x + w - 3, y + 2, x + w - 1, y + h - 1, 0xFF58585A);
     }
 
-    public static void subPanel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    public static void subPanel(GuiGraphics g, int x, int y, int w, int h) {
         if (w < 4 || h < 4) return;
         g.fill(x, y, x + w, y + h, 0xFF7B7D82);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, SUBPANEL_BG);
@@ -54,14 +66,14 @@ public final class OritechTheme {
         g.fill(x + 1, y + 1, x + 2, y + h - 2, 0xFFE5E7EA);
     }
 
-    public static void headerBar(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    public static void headerBar(GuiGraphics g, int x, int y, int w, int h) {
         if (w < 4 || h < 4) return;
         g.fill(x, y, x + w, y + h - 2, HEADER_BG);
         g.fill(x, y + h - 2, x + w, y + h - 1, ORANGE_BRIGHT);
         g.fill(x, y + h - 1, x + w, y + h, ORANGE_DEEP);
     }
 
-    public static void inset(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    public static void inset(GuiGraphics g, int x, int y, int w, int h) {
         if (w < 4 || h < 4) return;
         g.fill(x, y, x + w, y + h, INSET_BG);
         g.fill(x, y, x + w, y + 1, 0x990D0E10);
@@ -70,7 +82,7 @@ public final class OritechTheme {
         g.fill(x + w - 1, y, x + w, y + h, 0x33FFFFFF);
     }
 
-    public static void slot(GuiGraphicsExtractor g, int x, int y) {
+    public static void slot(GuiGraphics g, int x, int y) {
         g.fill(x, y, x + 18, y + 18, 0xFF8B8B8B);
         g.fill(x, y, x + 17, y + 1, 0xFF373737);
         g.fill(x, y, x + 1, y + 17, 0xFF373737);
@@ -78,7 +90,7 @@ public final class OritechTheme {
         g.fill(x + 17, y + 1, x + 18, y + 18, 0xFFFFFFFF);
     }
 
-    public static void button(GuiGraphicsExtractor g, int x, int y, int w, int h,
+    public static void button(GuiGraphics g, int x, int y, int w, int h,
                               ButtonStyle style, boolean hovered, boolean enabled) {
         if (w < 3 || h < 3) return;
         int fill;
@@ -139,7 +151,7 @@ public final class OritechTheme {
         };
     }
 
-    public static void progressBar(GuiGraphicsExtractor g, int x, int y, int w, int h, float ratio, int color) {
+    public static void progressBar(GuiGraphics g, int x, int y, int w, int h, float ratio, int color) {
         inset(g, x, y, w, h);
         float clamped = Math.clamp(ratio, 0f, 1f);
         int innerW = Math.max(0, w - 2);

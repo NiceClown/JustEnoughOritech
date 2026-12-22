@@ -1,6 +1,5 @@
 package com.justenoughoritech.sim;
 
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -19,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReactorDesignerDeepTest {
-    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000);
+    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(null, 10_000);
     private static final Set<String> ALL_RODS = Set.of("test:single", "test:double", "test:quad");
 
     private static ReactorParts.Part part(String id, ReactorParts.Kind kind, int rods, int pulses) {
@@ -64,7 +63,7 @@ class ReactorDesignerDeepTest {
         long totalBlocks = layout.blockCounts().values().stream().mapToLong(Integer::longValue).sum();
         assertEquals(totalBlocks, design.buildBlocks(), "buildBlocks must match ReactorLayout.blockCounts sum");
 
-        var sim = new ReactorSimulation(layout, config, FUEL, ItemStack.EMPTY);
+        var sim = new ReactorSimulation(layout, config, FUEL, null);
         sim.start();
         for (int t = 0; t < 3_600 && sim.status() == ReactorSimulation.Status.RUNNING; t++) sim.tick();
 
@@ -104,41 +103,41 @@ class ReactorDesignerDeepTest {
         assertEquals(ReactorDesigner.CoolingMode.AUTO, validReq.coolingMode());
 
         // Null guards
-        assertNull(ReactorDesigner.find(null, ReactorConfig.DEFAULT, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(validLayout, null, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, null, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, null, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, ItemStack.EMPTY, null).safe());
+        assertNull(ReactorDesigner.find(null, ReactorConfig.DEFAULT, validParts, FUEL, null, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, null, validParts, FUEL, null, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, null, FUEL, null, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, null, null, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, null, null).safe());
 
         // Oversized layout along each axis (> maxSize rejected, == maxSize accepted)
         var smallCap = new ReactorConfig(4, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400);
-        assertNull(ReactorDesigner.find(box(5, 3, 3), smallCap, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(box(3, 5, 3), smallCap, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNull(ReactorDesigner.find(box(3, 3, 5), smallCap, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
-        assertNotNull(ReactorDesigner.find(box(4, 4, 4), smallCap, validParts, FUEL, ItemStack.EMPTY, validReq).safe(),
+        assertNull(ReactorDesigner.find(box(5, 3, 3), smallCap, validParts, FUEL, null, validReq).safe());
+        assertNull(ReactorDesigner.find(box(3, 5, 3), smallCap, validParts, FUEL, null, validReq).safe());
+        assertNull(ReactorDesigner.find(box(3, 3, 5), smallCap, validParts, FUEL, null, validReq).safe());
+        assertNotNull(ReactorDesigner.find(box(4, 4, 4), smallCap, validParts, FUEL, null, validReq).safe(),
                 "layout with dimensions exactly equal to maxSize must be accepted");
 
         // Oversized layout with allowResize=true (e.g. switching from Default to FTB2 maxSize=14) clamps and succeeds
         var ftbCap = new ReactorConfig(14, 38, 16, 4, 100, 4000, 400, 75_000, false, 2400);
         var resizeReq = new ReactorDesigner.Request(10_000, ReactorDesigner.Risk.NORMAL, ALL_RODS, true);
-        var clamped = ReactorDesigner.find(box(20, 20, 15), ftbCap, validParts, FUEL, ItemStack.EMPTY, resizeReq).safe();
+        var clamped = ReactorDesigner.find(box(20, 20, 15), ftbCap, validParts, FUEL, null, resizeReq).safe();
         assertNotNull(clamped, "allowResize=true should clamp an oversized starting layout to server maxSize");
         assertTrue(clamped.layout().width() <= 14 && clamped.layout().length() <= 14 && clamped.layout().height() <= 14,
                 "resized layout must respect server maxSize=14");
 
         // Negative target & empty allowed rods
         var negReq = new ReactorDesigner.Request(-1, ReactorDesigner.Risk.NORMAL, ALL_RODS, false);
-        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, ItemStack.EMPTY, negReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, null, negReq).safe());
         var noRods = new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, Set.of(), false);
-        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, ItemStack.EMPTY, noRods).safe());
+        assertNull(ReactorDesigner.find(validLayout, ReactorConfig.DEFAULT, validParts, FUEL, null, noRods).safe());
 
         // Bad config parameters
         var zeroRf = new ReactorConfig(64, 0, 16, 4, 100, 2000, 600, 25_000, false, 2400);
-        assertNull(ReactorDesigner.find(validLayout, zeroRf, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, zeroRf, validParts, FUEL, null, validReq).safe());
         var zeroPort = new ReactorConfig(64, 128, 16, 4, 100, 2000, 600, 0, false, 2400);
-        assertNull(ReactorDesigner.find(validLayout, zeroPort, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, zeroPort, validParts, FUEL, null, validReq).safe());
         var zeroHeat = new ReactorConfig(64, 128, 16, 4, 100, 0, 600, 25_000, false, 2400);
-        assertNull(ReactorDesigner.find(validLayout, zeroHeat, validParts, FUEL, ItemStack.EMPTY, validReq).safe());
+        assertNull(ReactorDesigner.find(validLayout, zeroHeat, validParts, FUEL, null, validReq).safe());
     }
 
     @Test
@@ -147,7 +146,7 @@ class ReactorDesignerDeepTest {
         var passiveReq = new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false,
                 ReactorDesigner.CoolingMode.PASSIVE);
         var res = ReactorDesigner.find(box(5, 5, 3), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, passiveReq);
+                FUEL, null, passiveReq);
         verifyIndependently(res.safe(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.NORMAL, true);
         assertEquals(0.0, res.safe().coolantPerSecond());
         var layout = res.safe().layout();
@@ -161,7 +160,7 @@ class ReactorDesignerDeepTest {
 
         // Without vents, PASSIVE mode has no legal cooler.
         var noVent = ReactorDesigner.find(box(5, 5, 3), ReactorConfig.DEFAULT, parts(false, true),
-                FUEL, ItemStack.EMPTY, passiveReq);
+                FUEL, null, passiveReq);
         assertNull(noVent.safe());
         assertNull(noVent.dangerous());
     }
@@ -172,7 +171,7 @@ class ReactorDesignerDeepTest {
         var iceReq = new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false,
                 ReactorDesigner.CoolingMode.WITH_ICE);
         var res = ReactorDesigner.find(box(5, 5, 3), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, iceReq);
+                FUEL, null, iceReq);
         verifyIndependently(res.safe(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.NORMAL, true);
         boolean hasAbsorber = false;
         var layout = res.safe().layout();
@@ -186,7 +185,7 @@ class ReactorDesignerDeepTest {
 
         // Without absorbers, WITH_ICE has no legal cooler.
         var noAbsorber = ReactorDesigner.find(box(5, 5, 3), ReactorConfig.DEFAULT, parts(true, false),
-                FUEL, ItemStack.EMPTY, iceReq);
+                FUEL, null, iceReq);
         assertNull(noAbsorber.safe());
         assertNull(noAbsorber.dangerous());
     }
@@ -198,7 +197,7 @@ class ReactorDesignerDeepTest {
         var unmetReq = new ReactorDesigner.Request(100_000, ReactorDesigner.Risk.AGGRESSIVE, ALL_RODS, false,
                 ReactorDesigner.CoolingMode.AUTO);
         var meltdownRes = ReactorDesigner.find(box(3, 3, 2), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, unmetReq);
+                FUEL, null, unmetReq);
         verifyIndependently(meltdownRes.safe(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.AGGRESSIVE, true);
         verifyIndependently(meltdownRes.dangerous(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.AGGRESSIVE, false);
         assertTrue(meltdownRes.dangerous().exportRate() > meltdownRes.safe().exportRate());
@@ -207,7 +206,7 @@ class ReactorDesignerDeepTest {
         // Under safeMode = true, the dangerous candidate stops in SAFE_COOLDOWN instead of MELTDOWN.
         var safeModeCfg = new ReactorConfig(64, 128, 16, 4, 100, 2000, 600, 25_000, true, 2400);
         var safeModeRes = ReactorDesigner.find(box(3, 3, 2), safeModeCfg, parts(true, true),
-                FUEL, ItemStack.EMPTY, unmetReq);
+                FUEL, null, unmetReq);
         assertNotNull(safeModeRes.dangerous());
         assertEquals(ReactorSimulation.Status.SAFE_COOLDOWN, safeModeRes.dangerous().outcome());
 
@@ -215,7 +214,7 @@ class ReactorDesignerDeepTest {
         var metReq = new ReactorDesigner.Request(500, ReactorDesigner.Risk.AGGRESSIVE, ALL_RODS, false,
                 ReactorDesigner.CoolingMode.AUTO);
         var metRes = ReactorDesigner.find(box(3, 3, 2), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, metReq);
+                FUEL, null, metReq);
         assertNotNull(metRes.safe());
         assertTrue(metRes.safe().exportRate() >= 500);
         assertNull(metRes.dangerous(), "dangerous candidate must be cleared once target is safely met");
@@ -226,22 +225,22 @@ class ReactorDesignerDeepTest {
     void minimalFootprintsOneByOneAndThreeByOne() {
         // 1x1x1 and symmetric 2x1x1 cannot fit a rod + cooler -> no safe design; AGGRESSIVE finds a dangerous 1-rod design.
         var normal = ReactorDesigner.find(box(1, 1, 1), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
+                FUEL, null, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
         assertNull(normal.safe());
         assertNull(normal.dangerous());
 
         var aggressive = ReactorDesigner.find(box(1, 1, 1), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, new ReactorDesigner.Request(1000, ReactorDesigner.Risk.AGGRESSIVE, ALL_RODS, false));
+                FUEL, null, new ReactorDesigner.Request(1000, ReactorDesigner.Risk.AGGRESSIVE, ALL_RODS, false));
         assertNull(aggressive.safe());
         verifyIndependently(aggressive.dangerous(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.AGGRESSIVE, false);
 
         // 3x1x1 and 1x3x1 are the smallest 4-way symmetric layouts with 1 center rod + 2 flanking coolers.
         var threeByOne = ReactorDesigner.find(box(3, 1, 1), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
+                FUEL, null, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
         verifyIndependently(threeByOne.safe(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.NORMAL, true);
 
         var oneByThree = ReactorDesigner.find(box(1, 3, 1), ReactorConfig.DEFAULT, parts(true, true),
-                FUEL, ItemStack.EMPTY, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
+                FUEL, null, new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false));
         verifyIndependently(oneByThree.safe(), ReactorConfig.DEFAULT, ReactorDesigner.Risk.NORMAL, true);
     }
 
@@ -252,7 +251,7 @@ class ReactorDesignerDeepTest {
         var ftbConfig = new ReactorConfig(14, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400);
         var req = new ReactorDesigner.Request(50_000, ReactorDesigner.Risk.NORMAL, ALL_RODS, true,
                 ReactorDesigner.CoolingMode.AUTO);
-        var res = ReactorDesigner.find(box(3, 3, 3), ftbConfig, parts(true, true), FUEL, ItemStack.EMPTY, req);
+        var res = ReactorDesigner.find(box(3, 3, 3), ftbConfig, parts(true, true), FUEL, null, req);
         verifyIndependently(res.safe(), ftbConfig, ReactorDesigner.Risk.NORMAL, true);
         assertTrue(res.safe().exportRate() >= 50_000);
         assertTrue(res.safe().layout().width() <= 14);
@@ -284,7 +283,7 @@ class ReactorDesignerDeepTest {
         // localSearch with empty heat[] must not throw ArrayIndexOutOfBoundsException.
         var budget = new ReactorDesigner.Budget(100_000L,
                 System.nanoTime() + TimeUnit.SECONDS.toNanos(10), () -> false);
-        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY,
+        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null,
                 new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL, ALL_RODS, false), budget, false);
         search.best = nullHeat;
         ReactorDesigner.localSearch(List.of(SINGLE, DOUBLE), VENT, ABSORBER, REFLECTOR, search);

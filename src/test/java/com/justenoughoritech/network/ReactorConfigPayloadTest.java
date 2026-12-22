@@ -1,5 +1,6 @@
 package com.justenoughoritech.network;
 
+import com.justenoughoritech.accel.AcceleratorConfig;
 import com.justenoughoritech.client.ClientRuntimeConfig;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.EncoderException;
@@ -43,10 +44,10 @@ class ReactorConfigPayloadTest {
     }
 
     @Test
-    void roundTripsAtm11Exp12SnapshotExactly() {
+    void roundTripsBothMachinesInOneSnapshotExactly() {
         var payload = new ReactorConfigPayload(
-                "2.0.0-exp12", true,
-                64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400,
+                "1.2.13", true, true,
+                62, 64, 16, 4, 100, 2000, 600, 25_000, false, 2400,
                 List.of(
                         new ReactorConfigPayload.FuelOption("oritech:plutonium_pellet", 40_000),
                         new ReactorConfigPayload.FuelOption("oritech:small_plutonium_pellet", 4_000),
@@ -54,7 +55,10 @@ class ReactorConfigPayloadTest {
                         new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4_000)
                 ),
                 List.of("minecraft:blue_ice", "minecraft:ice", "minecraft:packed_ice"),
-                null
+                null, true, true, "", AcceleratorConfig.DEFAULT,
+                List.of(new ReactorConfigPayload.CollisionRecipe("oritech:particle/heavy_core",
+                        List.of("minecraft:reinforced_deepslate"), List.of("oritech:duratium_dust"),
+                        "minecraft:heavy_core", 1, 8000))
         );
 
         ReactorConfigPayload decoded = roundTrip(payload);
@@ -65,9 +69,9 @@ class ReactorConfigPayloadTest {
     }
 
     @Test
-    void roundTripsFtbEvolution2Exp14OverriddenSnapshotExactly() {
+    void roundTripsOverriddenSnapshotExactly() {
         var payload = new ReactorConfigPayload(
-                "2.0.0-exp14", true,
+                "1.2.13", true,
                 14, 38, 16, 4, 100, 4000, 400, 75_000, true, 0,
                 List.of(new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4_000)),
                 List.of("minecraft:ice"),
@@ -86,7 +90,7 @@ class ReactorConfigPayloadTest {
     @Test
     void roundTripsIncompatibleSnapshotAndExtremeIntegers() {
         var payload = new ReactorConfigPayload(
-                "2.0.0-exp99", false,
+                "1.2.99", false,
                 0, Integer.MAX_VALUE, 1, 0, 1, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, true, Integer.MAX_VALUE,
                 List.of(), List.of(), "gui.just_enough_oritech.physics_changed"
         );
@@ -127,7 +131,7 @@ class ReactorConfigPayloadTest {
                 new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000)));
         assertThrows(UnsupportedOperationException.class, () -> payload.coolants().add("minecraft:blue_ice"));
 
-        var nullLists = new ReactorConfigPayload("2.0.0-exp14", false, 0, 0, 0, 0, 0, 0, 0, 0,
+        var nullLists = new ReactorConfigPayload("1.2.13", false, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, 0, null, null, null);
         assertTrue(nullLists.fuels().isEmpty());
         assertTrue(nullLists.coolants().isEmpty());
@@ -142,7 +146,7 @@ class ReactorConfigPayloadTest {
             fuels.add(new ReactorConfigPayload.FuelOption("test:fuel_" + i, i + 1));
             coolants.add("test:coolant_" + i);
         }
-        var payload = new ReactorConfigPayload("2.0.0-exp14", true, 64, 128, 16, 4, 100, 2000, 600,
+        var payload = new ReactorConfigPayload("1.2.13", true, 64, 128, 16, 4, 100, 2000, 600,
                 25_000, false, 2400, fuels, coolants, "");
         ReactorConfigPayload decoded = roundTrip(payload);
         assertEquals(ReactorConfigPayload.MAX_RESOURCES, decoded.fuels().size());
@@ -156,7 +160,7 @@ class ReactorConfigPayloadTest {
         for (int i = 0; i <= ReactorConfigPayload.MAX_RESOURCES; i++) {
             tooManyFuels.add(new ReactorConfigPayload.FuelOption("test:fuel_" + i, 100));
         }
-        var badFuels = new ReactorConfigPayload("2.0.0-exp14", true, 64, 128, 16, 4, 100, 2000, 600,
+        var badFuels = new ReactorConfigPayload("1.2.13", true, 64, 128, 16, 4, 100, 2000, 600,
                 25_000, false, 2400, tooManyFuels, List.of("minecraft:ice"), "");
         RegistryFriendlyByteBuf buf1 = newBuf();
         try {
@@ -169,7 +173,7 @@ class ReactorConfigPayloadTest {
         for (int i = 0; i <= ReactorConfigPayload.MAX_RESOURCES; i++) {
             tooManyCoolants.add("test:coolant_" + i);
         }
-        var badCoolants = new ReactorConfigPayload("2.0.0-exp14", true, 64, 128, 16, 4, 100, 2000, 600,
+        var badCoolants = new ReactorConfigPayload("1.2.13", true, 64, 128, 16, 4, 100, 2000, 600,
                 25_000, false, 2400, List.of(new ReactorConfigPayload.FuelOption("test:fuel", 100)), tooManyCoolants, "");
         RegistryFriendlyByteBuf buf2 = newBuf();
         try {
@@ -227,7 +231,7 @@ class ReactorConfigPayloadTest {
 
     @Test
     void handleClientEnqueuesAndAcceptsSnapshotOnlyOnClientDist() {
-        var payload = new ReactorConfigPayload("2.0.0-exp14", true, 14, 38, 16, 4, 100, 4000, 400,
+        var payload = new ReactorConfigPayload("1.2.13", true, 14, 38, 16, 4, 100, 4000, 400,
                 75_000, false, 2400,
                 List.of(new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000)),
                 List.of("minecraft:ice"), "");
@@ -256,7 +260,7 @@ class ReactorConfigPayloadTest {
     }
 
     private static void writeHeader(RegistryFriendlyByteBuf buf) {
-        buf.writeUtf("2.0.0-exp14", 64);
+        buf.writeUtf("1.2.13", 64);
         buf.writeBoolean(true);
         buf.writeBoolean(true); // reactorPhysicsVerified
         buf.writeVarInt(64);

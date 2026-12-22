@@ -93,10 +93,8 @@ public final class Workbench {
             ClientRuntimeConfig.setRuntimeCheck(false,issue);
             return;
         }
-        var controller=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(
-                net.minecraft.resources.Identifier.fromNamespaceAndPath("oritech","nuclear_reactor_controller"));
-        var controllerId=net.minecraft.resources.Identifier.fromNamespaceAndPath("oritech","nuclear_reactor_controller");
-        if (controller==null || !net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(controllerId)
+        var controllerId = net.minecraft.resources.ResourceLocation.parse(ReactorLayout.CONTROLLER);
+        if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(controllerId)
                 || ReactorParts.wall().block()==null || ReactorParts.fuelPort().block()==null
                 || ReactorParts.coolantPort().block()==null || ReactorParts.energyPort().block()==null) {
             issue="gui.just_enough_oritech.missing_blocks";

@@ -84,9 +84,9 @@ public final class ReactorLayout implements BuildableLayout {
     }
 
     public static final String WALL = "oritech:reactor_wall";
-    public static final String CONTROLLER = "oritech:nuclear_reactor_controller";
+    public static final String CONTROLLER = "oritech:reactor_controller";
     public static final String FUEL_PORT = "oritech:reactor_fuel_port";
-    public static final String COOLANT_PORT = "oritech:reactor_coolant_absorber_port";
+    public static final String COOLANT_PORT = "oritech:reactor_absorber_port";
     public static final String ENERGY_PORT = "oritech:reactor_energy_port";
 
     public record Placement(int x, int y, int z, String blockId, Map<String, String> properties) {
@@ -318,19 +318,19 @@ public final class ReactorLayout implements BuildableLayout {
             if (part.kind()==ReactorParts.Kind.EMPTY) continue;
             counts.merge(part.id(),height,Integer::sum);
             if (part.kind()==ReactorParts.Kind.ROD) {
-                counts.merge("oritech:reactor_fuel_port",1,Integer::sum);
+                counts.merge(FUEL_PORT,1,Integer::sum);
                 ceilingPorts++;
             } else if (part.kind()==ReactorParts.Kind.ABSORBER) {
-                counts.merge("oritech:reactor_coolant_absorber_port",1,Integer::sum);
+                counts.merge(COOLANT_PORT,1,Integer::sum);
                 ceilingPorts++;
             }
         }
         int outerW=width+2, outerL=length+2, outerH=height+2;
         long shell=(long)outerW*outerL*outerH-(long)width*length*height;
         int walls=(int)Math.min(Integer.MAX_VALUE,Math.max(0L,shell-ceilingPorts-1L-energyPorts));
-        counts.merge("oritech:reactor_wall",walls,Integer::sum);
-        counts.merge("oritech:nuclear_reactor_controller",1,Integer::sum);
-        counts.merge("oritech:reactor_energy_port",energyPorts,Integer::sum);
+        counts.merge(WALL,walls,Integer::sum);
+        counts.merge(CONTROLLER,1,Integer::sum);
+        counts.merge(ENERGY_PORT,energyPorts,Integer::sum);
         return Map.copyOf(counts);
     }
 }

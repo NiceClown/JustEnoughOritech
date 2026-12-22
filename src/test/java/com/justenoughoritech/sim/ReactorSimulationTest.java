@@ -1,6 +1,5 @@
 package com.justenoughoritech.sim;
 
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,7 +18,7 @@ class ReactorSimulationTest {
         layout.set(1, 1, part("test:single", ReactorParts.Kind.ROD, 1, 1));
         layout.set(1, 0, part("test:vent", ReactorParts.Kind.VENT, 0, 0));
         var simulation = new ReactorSimulation(layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         simulation.start();
         for (int tick = 0; tick < 8 && simulation.status() == ReactorSimulation.Status.RUNNING; tick++)
             simulation.tick();
@@ -43,7 +42,7 @@ class ReactorSimulationTest {
         var layout = new ReactorLayout();
         layout.resize(80, 80, 128);
         layout.setHeight(80, 128);
-        var quadRod = part("oritech:reactor_quad_rod", ReactorParts.Kind.ROD, 4, 4);
+        var quadRod = part("oritech:reactor_quad_rod", ReactorParts.Kind.ROD, 4, 12);
         var vent = part("oritech:reactor_vent", ReactorParts.Kind.VENT, 0, 0);
         for (int z = 0; z < 80; z++) {
             for (int x = 0; x < 80; x++) {
@@ -51,7 +50,7 @@ class ReactorSimulationTest {
             }
         }
         var simulation = new ReactorSimulation(layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         simulation.start();
         for (int tick = 0; tick < 5 && simulation.status() == ReactorSimulation.Status.RUNNING; tick++) {
             simulation.tick();

@@ -4,12 +4,14 @@ import com.justenoughoritech.accel.AcceleratorParts;
 import com.justenoughoritech.sim.ReactorLayout;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Property;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -62,6 +64,24 @@ public final class PlacementStates {
         return state;
     }
 
+    /** A switch placed in a powered cell may not get a neighbor change until power falls. */
+    static Map<String, String> adjustForRedstone(Level level, BlockPos pos, String blockId, Map<String, String> props) {
+        if (AcceleratorParts.RING_BLOCK.equals(blockId) && "0".equals(props.get("redstone_state"))
+                && level.hasNeighborSignal(pos)) {
+            return poweredSwitch(props);
+        }
+        return props;
+    }
+
+    static Map<String, String> poweredSwitch(Map<String, String> props) {
+        String bend = props.get("bent");
+        if (!"1".equals(bend) && !"2".equals(bend)) return props;
+        var adjusted = new HashMap<>(props);
+        adjusted.put("redstone_state", bend);
+        adjusted.put("bent", "0");
+        return adjusted;
+    }
+
     /** Applies string-serialized blockstate properties safely onto {@code base}. */
     public static BlockState applyProperties(BlockState base, Map<String, String> properties) {
         if (base == null || properties == null || properties.isEmpty()) return base;
@@ -87,7 +107,7 @@ public final class PlacementStates {
         if (actual == null || expectedBlock == null || !actual.is(expectedBlock)) return false;
         if (plan == null || plan.properties().isEmpty()) return true;
 
-        var actualMap = new java.util.HashMap<String, String>();
+        var actualMap = new HashMap<String, String>();
         for (Property<?> prop : actual.getProperties()) {
             actualMap.put(prop.getName(), propertyValueName(actual, prop));
         }

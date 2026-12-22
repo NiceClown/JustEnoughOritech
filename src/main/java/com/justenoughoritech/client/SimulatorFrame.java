@@ -2,14 +2,14 @@ package com.justenoughoritech.client;
 
 import com.justenoughoritech.printer.BlueprintData;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
 
 import static com.justenoughoritech.client.SimulatorWidget.tr;
 
-/** Common surface, typography and blueprint column for the JEI simulators. */
+/** Common surface, typography and blueprint column for the simulators. */
 final class SimulatorFrame {
     static final int W = 516, H = 232;
     static final int PANEL_Y = 39, PANEL_H = 187, TOOL_Y = PANEL_Y + 4, BUTTON_H = 16;
@@ -20,7 +20,7 @@ final class SimulatorFrame {
         this.viewport = viewport;
     }
 
-    void header(GuiGraphicsExtractor g, Component title, ClientRuntimeConfig.Compatibility compat, Component issue) {
+    void header(GuiGraphics g, Component title, ClientRuntimeConfig.Compatibility compat, Component issue) {
         OritechTheme.panel(g, 0, 0, W, H);
         OritechTheme.headerBar(g, 1, 1, W - 2, 23);
         text(g, 8, 8, 158, title, OritechTheme.TEXT_LIGHT);
@@ -39,7 +39,7 @@ final class SimulatorFrame {
         text(g, 170, 8, 172, status, statusColor);
     }
 
-    void blueprint(GuiGraphicsExtractor g, boolean accelerator, String name, boolean creative, int paperCount,
+    void blueprint(GuiGraphics g, boolean accelerator, String name, boolean creative, int paperCount,
                    Component cardStatus, boolean cardStatusError, List<String> errors) {
         text(g, CARD_X + 4, 28, CARD_W - 8, tr("blueprint_card"), OritechTheme.TEXT_DARK);
         OritechTheme.subPanel(g, CARD_X, PANEL_Y, CARD_W, PANEL_H);
@@ -80,11 +80,11 @@ final class SimulatorFrame {
         }
     }
 
-    private void text(GuiGraphicsExtractor g, int x, int y, int width, Component label, int color) {
+    private void text(GuiGraphics g, int x, int y, int width, Component label, int color) {
         viewport.line(g, Minecraft.getInstance().font, label, x, y, width, color, false);
     }
 
-    private void paragraph(GuiGraphicsExtractor g, int x, int y, int width, int rows, Component label, int color) {
+    private void paragraph(GuiGraphics g, int x, int y, int width, int rows, Component label, int color) {
         viewport.paragraph(g, Minecraft.getInstance().font, label, x, y, width, rows, color);
     }
 }

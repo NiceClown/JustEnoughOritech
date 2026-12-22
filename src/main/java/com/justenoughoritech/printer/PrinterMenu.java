@@ -60,7 +60,7 @@ public final class PrinterMenu extends AbstractContainerMenu {
                 if (current != null) current.onBlueprintSlotChanged(inventory.player);
             }
         });
-        addStandardInventorySlots(inventory, 12, 182);
+        addPlayerSlots(inventory, 12, 182, this::addSlot);
         for (int i = 0; i < values.length; i++) {
             final int field = i;
             values[i] = addDataSlot(inventory.player instanceof ServerPlayer ? new DataSlot() {
@@ -90,6 +90,17 @@ public final class PrinterMenu extends AbstractContainerMenu {
                 @Override
                 public void set(int ignored) {}
             } : DataSlot.standalone());
+        }
+    }
+
+    static void addPlayerSlots(Inventory inventory, int x, int y, java.util.function.Consumer<Slot> add) {
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 9; col++) {
+                add.accept(new Slot(inventory, 9 + row * 9 + col, x + col * 18, y + row * 18));
+            }
+        }
+        for (int col = 0; col < 9; col++) {
+            add.accept(new Slot(inventory, col, x + col * 18, y + 58));
         }
     }
 
@@ -154,7 +165,7 @@ public final class PrinterMenu extends AbstractContainerMenu {
     public ItemStack quickMoveStack(Player player, int index) {
         if (index < 0 || index >= slots.size()) return ItemStack.EMPTY;
         var slot = getSlot(index);
-        if (!slot.hasItem()) return ItemStack.EMPTY;
+        if (!slot.hasItem() || !slot.mayPickup(player)) return ItemStack.EMPTY;
         var stack = slot.getItem();
         var original = stack.copy();
         if (index == 0) {

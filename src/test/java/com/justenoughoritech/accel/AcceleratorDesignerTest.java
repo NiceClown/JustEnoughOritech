@@ -28,11 +28,11 @@ class AcceleratorDesignerTest {
     @Test
     void autoDesignerBuildsVerifiedBlackHole15000SwitchEjector() {
         var req = AcceleratorDesigner.Request.switchEjector(
-                AcceleratorDesigner.GoalMode.BLACK_HOLE, 15_000, true);
+                AcceleratorDesigner.GoalMode.BLACK_HOLE, 15_001, true);
         var res = AcceleratorDesigner.design(req, AcceleratorConfig.DEFAULT);
         assertEquals(AcceleratorSimulation.Status.EJECTED_AT_TARGET, res.simulation().status());
-        assertTrue(res.simulation().peakSpeed() >= 15_000,
-                "Expected >= 15000 m/s, got " + res.simulation().peakSpeed());
+        assertTrue(res.simulation().peakSpeed() > 15_000,
+                "Expected > 15000 m/s, got " + res.simulation().peakSpeed());
         assertEquals(1, res.layout().count(AcceleratorParts.Kind.CONTROLLER));
         assertEquals(1, res.layout().count(AcceleratorParts.Kind.SWITCH_RING));
     }
@@ -89,23 +89,23 @@ class AcceleratorDesignerTest {
 
     @Test
     void impossibleOneSecondNetherStarRequestIsExplicitlyFlaggedAndBuildsFastestFeasibleRing() {
-        // Exact user scenario: Nether Star 15000 J, Delayed Collider, 1s max time, max footprint 41, Compact, Sensor+Tachyon
+        // Allow room for the longer bends required by the sum formula.
         var req = new AcceleratorDesigner.Request(
                 AcceleratorDesigner.GoalMode.COLLISION_RECIPE, 15_000,
                 AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
-                20, 0, 0, 41, AcceleratorDesigner.Priority.COMPACT, true, true);
+                20, 0, 0, 64, AcceleratorDesigner.Priority.COMPACT, true, true);
 
         var est = AcceleratorDesigner.estimateFeasibility(req, AcceleratorConfig.DEFAULT);
         assertTrue(est.timeImpossible(), "1 second for 15000 J must be flagged as physically impossible");
-        assertFalse(est.footprintImpossible(), "41x41 is large enough for 15000 J bend physics");
+        assertFalse(est.footprintImpossible(), "64x64 is large enough for 15000 J bend physics");
         assertTrue(est.practicalMinSeconds() > 10.0, "Practical minimum for 15000 J must exceed 10s");
 
         var res = AcceleratorDesigner.design(req, AcceleratorConfig.DEFAULT);
         assertEquals(AcceleratorSimulation.Status.COLLIDED, res.simulation().status());
         assertTrue(res.simulation().collisionEnergy() >= 15_000,
                 "Expected >= 15000 J, got " + res.simulation().collisionEnergy());
-        assertTrue(res.layout().width() <= 41 && res.layout().length() <= 41,
-                "Must stay within max footprint 41");
+        assertTrue(res.layout().width() <= 64 && res.layout().length() <= 64,
+                "Must stay within max footprint 64");
         assertTrue(res.timeLimitMissed(), "Must explicitly report timeLimitMissed");
         assertEquals(20, res.requestedMaxTicks());
         assertEquals("gui.just_enough_oritech.accel.design_time_impossible", res.statusKey());
@@ -124,7 +124,7 @@ class AcceleratorDesignerTest {
         var req = new AcceleratorDesigner.Request(
                 AcceleratorDesigner.GoalMode.COLLISION_RECIPE, 15_000,
                 AcceleratorDesigner.InjectionPlan.AUTO_DELAYED,
-                0, 0, 0, 15, AcceleratorDesigner.Priority.COMPACT, true, false);
+                0, 0, 0, 41, AcceleratorDesigner.Priority.COMPACT, true, false);
         var est = AcceleratorDesigner.estimateFeasibility(req, AcceleratorConfig.DEFAULT);
         assertTrue(est.footprintImpossible());
 
@@ -267,7 +267,7 @@ class AcceleratorDesignerTest {
         assertEquals(0, defEnd.layout().count(AcceleratorParts.Kind.SWITCH_RING));
 
         // FTB Evolution 2 End Portal (endPortalRequiredSpeed = 15000 -> 15,001 J, Lv.15 15-dust circuit!)
-        var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, true);
+        var ftb2Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 15_000, 15_000, 1_000_000, 1.0, 50_000, false);
         var ftbEnd = AcceleratorDesigner.design(
                 AcceleratorDesigner.Request.endPortalCollider(ftb2Cfg, true), ftb2Cfg);
         assertEquals(AcceleratorSimulation.Status.COLLIDED, ftbEnd.simulation().status());

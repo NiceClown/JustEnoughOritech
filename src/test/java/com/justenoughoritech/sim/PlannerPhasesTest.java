@@ -1,6 +1,5 @@
 package com.justenoughoritech.sim;
 
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -27,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * deterministic hand-built layouts.</p>
  */
 class PlannerPhasesTest {
-    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000);
+    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(null, 10_000);
     private static final Set<String> SINGLE_DOUBLE = Set.of("test:single", "test:double");
 
     private static ReactorParts.Part part(String id, ReactorParts.Kind kind, int rods, int pulses) {
@@ -103,18 +102,18 @@ class PlannerPhasesTest {
     @Test
     @Timeout(60)
     void growthGrowsTheOriginalCubeInsteadOfJumpingToAWiderFootprint() {
-        // 3x3x3 tops out at 7680 RF/t for this rod set, so the target is only reachable by growth.
+        // 3x3x3 tops out at 3840 RF/t for this rod set, so the target is only reachable by growth.
         var fixedOnly = ReactorDesigner.find(cube(3, 3, 3), ReactorConfig.DEFAULT,
-                parts("test:single", "test:double"), FUEL, ItemStack.EMPTY,
-                request(10_000, false, SINGLE_DOUBLE));
+                parts("test:single", "test:double"), FUEL, null,
+                request(5_000, false, SINGLE_DOUBLE));
         assertNotNull(fixedOnly.safe(), "the fixed phase should still find a stable 3x3x3 design");
         assertEquals(3, fixedOnly.safe().layout().height(), "fixed phase must not change the height");
-        assertTrue(fixedOnly.safe().exportRate() < 10_000,
+        assertTrue(fixedOnly.safe().exportRate() < 5_000,
                 "precondition: 3x3x3 must be too small for the target, got " + fixedOnly.safe().exportRate());
 
         var resized = ReactorDesigner.find(cube(3, 3, 3), ReactorConfig.DEFAULT,
-                parts("test:single", "test:double"), FUEL, ItemStack.EMPTY,
-                request(10_000, true, SINGLE_DOUBLE));
+                parts("test:single", "test:double"), FUEL, null,
+                request(5_000, true, SINGLE_DOUBLE));
         assertNotNull(resized.safe(), "resizing from 3x3x3 should meet the target");
         var grown = resized.safe();
         // Bug 2.1 made growth reject the base 3x3 footprint against the fixed phase's seen keys,
@@ -122,7 +121,7 @@ class PlannerPhasesTest {
         assertEquals(3, grown.layout().width(), "should keep the original width, got " + describe(grown));
         assertEquals(3, grown.layout().length(), "should keep the original length, got " + describe(grown));
         assertTrue(grown.layout().height() > 3, "height should grow above the starting 3, got " + describe(grown));
-        assertTrue(grown.exportRate() >= 10_000,
+        assertTrue(grown.exportRate() >= 5_000,
                 "grown base footprint should meet the target, got " + grown.exportRate());
         assertTrue(grown.exportRate() > fixedOnly.safe().exportRate(),
                 "growth should improve on the fixed phase");
@@ -135,7 +134,7 @@ class PlannerPhasesTest {
     void localSearchTradesRedundantCoolingForAReflectorOnAFilledGrid() {
         // Every orthogonal neighbour of the rod is a vent, so the old EMPTY-only move had no target.
         var layout = centreRodWith(SINGLE, VENT, VENT, 2);
-        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY,
+        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null,
                 request(0, false, Set.of("test:single")), budget(), false);
         search.tryLayout(layout.copy());
         assertNotNull(search.best, "the filled cold layout should be a stable candidate");
@@ -174,7 +173,7 @@ class PlannerPhasesTest {
         for (var vent : new int[][]{{1, 0}, {3, 0}, {1, 4}, {3, 4}, {0, 1}, {0, 3}, {4, 1}, {4, 3}})
             layout.set(vent[0], vent[1], VENT);
 
-        var search = ReactorDesigner.Search.forRefinement(config, FUEL, ItemStack.EMPTY,
+        var search = ReactorDesigner.Search.forRefinement(config, FUEL, null,
                 request(0, false, Set.of("test:single")), budget(), false);
         search.tryLayout(layout.copy());
         assertNotNull(search.best, "the two-zone layout should be stable");
@@ -203,12 +202,12 @@ class PlannerPhasesTest {
     void surplusAtMinimumHeightSavesBlocksWithoutLosingTheTarget() {
         // Resizing keeps needMore true, so this exercises the independent surplus branch.
         var layout = centreRodWith(SINGLE, REFLECTOR, VENT, 3);
-        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY,
-                request(200, true, Set.of("test:single")), budget(), true);
+        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null,
+                request(100, true, Set.of("test:single")), budget(), true);
         search.tryLayout(layout.copy());
         assertNotNull(search.best);
         var before = search.best;
-        assertTrue(before.exportRate() > 200, "precondition: the target is already exceeded");
+        assertTrue(before.exportRate() > 100, "precondition: the target is already exceeded");
         assertEquals(2, count(before, ReactorParts.Kind.REFLECTOR), "precondition: a redundant reflector pair");
         assertEquals(2, before.layout().height(), "precondition: height is already at its minimum");
         assertEquals(2, count(before, ReactorParts.Kind.VENT));
@@ -218,7 +217,7 @@ class PlannerPhasesTest {
         assertTrue(after.buildBlocks() < before.buildBlocks(),
                 "surplus moves should save blocks, " + before.buildBlocks() + " -> " + after.buildBlocks());
         assertEquals(0, count(after, ReactorParts.Kind.REFLECTOR), "the redundant reflector pair should go");
-        assertTrue(after.exportRate() >= 200, "the cheaper layout must still meet the target");
+        assertTrue(after.exportRate() >= 100, "the cheaper layout must still meet the target");
         assertEquals(2, after.layout().height(), "the minimum height should not change");
         assertEquals(3, after.layout().width());
         assertEquals(3, after.layout().length());
@@ -232,7 +231,7 @@ class PlannerPhasesTest {
         // The hidden headroom can save fuel at target equality; better() must still refuse to dip below it.
         var config = new ReactorConfig(66, 128, 16, 4, 100, 2000, 600, 1000, false, 2400);
         var layout = centreRodWith(DOUBLE, REFLECTOR, VENT, 3);
-        var search = ReactorDesigner.Search.forRefinement(config, FUEL, ItemStack.EMPTY,
+        var search = ReactorDesigner.Search.forRefinement(config, FUEL, null,
                 request(1000, false, SINGLE_DOUBLE), budget(), false);
         search.tryLayout(layout.copy());
         assertNotNull(search.best);
@@ -268,22 +267,22 @@ class PlannerPhasesTest {
         var request = request(0, false, SINGLE_DOUBLE);
 
         // Seed #1 evaluates a strong layout, then a mutation that is pruned because it is weaker.
-        var first = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY,
+        var first = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null,
                 request, budget(), false);
         first.tryLayout(strong.copy());
         assertNotNull(first.best, "seed #1 should evaluate its own layout");
         var seedBest = first.best;
         first.tryLayout(crossing.copy());
         assertSame(seedBest, first.best, "the weaker crossing mutation should be pruned, not accepted");
-        assertTrue(seedBest.exportRate() > 256);
+        assertTrue(seedBest.exportRate() > 128);
 
         // Seed #2 must still be able to evaluate a layout that seed #1 already visited.
-        var second = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY,
+        var second = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null,
                 request, budget(), false);
         second.tryLayout(crossing.copy());
         assertNotNull(second.best,
                 "seed #2's base layout must not be hidden by seed #1's pruned mutation");
-        assertEquals(256, second.best.exportRate(), "seed #2 should evaluate its own base layout");
+        assertEquals(128, second.best.exportRate(), "seed #2 should evaluate its own base layout");
         assertEquals(ReactorSimulation.Status.STEADY, second.best.outcome());
     }
 
@@ -306,21 +305,21 @@ class PlannerPhasesTest {
         // 3x3 area (9 cells) plus one simulation tick (4 filled cells) exhausts the budget.
         var tiny = new ReactorDesigner.Budget(9 + 4, System.nanoTime() + TimeUnit.SECONDS.toNanos(30),
                 () -> false);
-        var cutOff = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, request,
+        var cutOff = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, null, request,
                 tiny, false, false, null, seen);
         cutOff.tryLayout(layout.copy());
         assertNull(cutOff.best, "a candidate cut off mid-simulation is not a result");
         assertTrue(seen.isEmpty(), "a cut-off candidate must not poison the shared seen");
 
         // The same layout can then be evaluated fully and is recorded normally.
-        var ample = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, request,
+        var ample = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, null, request,
                 budget(), false, false, null, seen);
         ample.tryLayout(layout.copy());
         assertNotNull(ample.best, "the shared seen must not hide the fully evaluated candidate");
         assertEquals(1, seen.size(), "a fully evaluated candidate is recorded once");
 
         // The shared seen still deduplicates, which is the mechanism per-seed storage isolates.
-        var duplicate = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, request,
+        var duplicate = new ReactorDesigner.Search(ReactorConfig.DEFAULT, FUEL, null, request,
                 budget(), false, false, null, seen);
         duplicate.tryLayout(layout.copy());
         assertNull(duplicate.best, "an already-recorded shared key should still be pruned");

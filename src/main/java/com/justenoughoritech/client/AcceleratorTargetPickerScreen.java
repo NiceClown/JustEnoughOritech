@@ -4,14 +4,12 @@ import com.justenoughoritech.accel.AcceleratorConfig;
 import com.justenoughoritech.accel.AcceleratorDesigner;
 import com.justenoughoritech.network.ReactorConfigPayload;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
@@ -142,7 +140,7 @@ public final class AcceleratorTargetPickerScreen extends Screen {
                     cfg.endPortalSpeed(), "minecraft:end_portal_frame");
         }
         if (cfg.isSpecialGoalEnabled(AcceleratorDesigner.GoalMode.BLACK_HOLE)) {
-            String bhIcon = BuiltInRegistries.ITEM.containsKey(Identifier.parse("oritech:black_hole_block"))
+            String bhIcon = BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse("oritech:black_hole_block"))
                     ? "oritech:black_hole_block" : "minecraft:ender_eye";
             addSpecialRow(AcceleratorDesigner.GoalMode.BLACK_HOLE, cfg.requiredBlackHoleSpeed(),
                     cfg.blackHoleSpeed(), bhIcon);
@@ -298,17 +296,17 @@ public final class AcceleratorTargetPickerScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0) {
+    public boolean mouseClicked(double x, double y, int button) {
+        if (button == 0) {
             int lx = listX(), ly = listY(), lw = listW(), lh = listH();
-            if (event.x() >= lx && event.x() < lx + lw && event.y() >= ly && event.y() < ly + lh) {
+            if (x >= lx && x < lx + lw && y >= ly && y < ly + lh) {
                 int maxOff = Math.max(0, filtered.size() - ROWS);
-                if (maxOff > 0 && event.x() >= lx + lw - 10) {
+                if (maxOff > 0 && x >= lx + lw - 10) {
                     draggingScrollbar = true;
-                    updateScrollFromMouseY(event.y());
+                    updateScrollFromMouseY(y);
                     return true;
                 }
-                int row = ((int) event.y() - (ly + 2)) / ROW_H;
+                int row = ((int) y - (ly + 2)) / ROW_H;
                 if (row >= 0 && row < ROWS) {
                     int idx = offset + row;
                     if (idx >= 0 && idx < filtered.size()) {
@@ -319,32 +317,32 @@ public final class AcceleratorTargetPickerScreen extends Screen {
                 }
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(x, y, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (draggingScrollbar && event.button() == 0) {
-            updateScrollFromMouseY(event.y());
+    public boolean mouseDragged(double x, double y, int button, double dragX, double dragY) {
+        if (draggingScrollbar && button == 0) {
+            updateScrollFromMouseY(y);
             return true;
         }
-        return super.mouseDragged(event, dragX, dragY);
+        return super.mouseDragged(x, y, button, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (draggingScrollbar && event.button() == 0) {
+    public boolean mouseReleased(double x, double y, int button) {
+        if (draggingScrollbar && button == 0) {
             draggingScrollbar = false;
             return true;
         }
-        return super.mouseReleased(event);
+        return super.mouseReleased(x, y, button);
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double dx, double dy) {
         if (dy != 0 && mx >= left && mx < left + PANEL_W && my >= listY() && my < listY() + listH()) {
             int maxOff = Math.max(0, filtered.size() - ROWS);
-            int step = (minecraft != null && minecraft.hasShiftDown()) ? 3 : 1;
+            int step = Screen.hasShiftDown() ? 3 : 1;
             offset = Math.clamp(offset + (dy < 0 ? step : -step), 0, maxOff);
             return true;
         }
@@ -352,19 +350,19 @@ public final class AcceleratorTargetPickerScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+    public boolean keyPressed(int key, int scanCode, int modifiers) {
+        if (key == GLFW.GLFW_KEY_ESCAPE) {
             onClose();
             return true;
         }
-        if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
             if (!filtered.isEmpty()) {
                 if (onSelect != null) onSelect.accept(filtered.get(offset).choice());
                 onClose();
                 return true;
             }
         }
-        return super.keyPressed(event);
+        return super.keyPressed(key, scanCode, modifiers);
     }
 
     @Override
@@ -378,7 +376,7 @@ public final class AcceleratorTargetPickerScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, 0xA8101216);
         OritechTheme.panel(g, left, top, PANEL_W, PANEL_H);
         OritechTheme.headerBar(g, left + 1, top + 1, PANEL_W - 2, 19);
@@ -418,15 +416,15 @@ public final class AcceleratorTargetPickerScreen extends Screen {
                 g.fill(lx + 2, ry, rowRight, ry + ROW_H - 1, bg);
                 if (current) {
                     g.fill(lx + 2, ry, rowRight, ry + ROW_H - 1, 0x44D18B33);
-                    g.outline(lx + 2, ry, rowW, ROW_H - 1, OritechTheme.ORANGE_BRIGHT);
+                    g.renderOutline(lx + 2, ry, rowW, ROW_H - 1, OritechTheme.ORANGE_BRIGHT);
                 } else if (hovered) {
                     g.fill(lx + 2, ry, rowRight, ry + ROW_H - 1, 0x3356C8DB);
-                    g.outline(lx + 2, ry, rowW, ROW_H - 1, OritechTheme.CYAN_BRIGHT);
+                    g.renderOutline(lx + 2, ry, rowW, ROW_H - 1, OritechTheme.CYAN_BRIGHT);
                 }
 
                 // Output icon + title
                 ItemStack outStack = resolveIcon(row.outputId());
-                if (!outStack.isEmpty()) g.fakeItem(outStack, lx + 5, ry + 2);
+                if (!outStack.isEmpty()) g.renderFakeItem(outStack, lx + 5, ry + 2);
                 text.line(g, font, Component.literal(row.displayTitle()), lx + 25, ry + 6, 158,
                         current || hovered ? OritechTheme.TEXT_LIGHT : OritechTheme.TEXT_MUTED, false);
 
@@ -434,9 +432,9 @@ public final class AcceleratorTargetPickerScreen extends Screen {
                 if (!row.inputAIds().isEmpty() && !row.inputBIds().isEmpty()) {
                     ItemStack inA = cyclingIcon(row.inputAIds(), cycleStep);
                     ItemStack inB = cyclingIcon(row.inputBIds(), cycleStep);
-                    if (!inA.isEmpty()) g.fakeItem(inA, lx + 188, ry + 2);
+                    if (!inA.isEmpty()) g.renderFakeItem(inA, lx + 188, ry + 2);
                     text.line(g, font, Component.literal("+"), lx + 207, ry + 6, 8, OritechTheme.TEXT_MUTED, false);
-                    if (!inB.isEmpty()) g.fakeItem(inB, lx + 216, ry + 2);
+                    if (!inB.isEmpty()) g.renderFakeItem(inB, lx + 216, ry + 2);
                 } else if (row.choice() instanceof TargetChoice.SpecialChoice sc
                         && sc.mode() == AcceleratorDesigner.GoalMode.BLACK_HOLE) {
                     text.line(g, font, tr("accel.picker.bh_beam"), lx + 188, ry + 6, 80, OritechTheme.CYAN_BRIGHT, false);
@@ -465,8 +463,6 @@ public final class AcceleratorTargetPickerScreen extends Screen {
 
         // Footer hint
         text.line(g, font, tr("accel.picker.click_hint"), left + 8, top + 209, PANEL_W - 112, OritechTheme.TEXT_DARK_MUTED, false);
-
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
 
         // Hover tooltip on row
         if (hoveredRow != null) {
@@ -503,7 +499,7 @@ public final class AcceleratorTargetPickerScreen extends Screen {
             float reqBend = cfg.requiredBendDistanceFor(hoveredRow.energyOrSpeed());
             tip.add(tr("accel.picker.tip_bend", String.format(Locale.ROOT, "%.1f", reqBend))
                     .copy().withStyle(ChatFormatting.AQUA));
-            g.setComponentTooltipForNextFrame(font, tip, mouseX, mouseY);
+            setTooltipForNextRenderPass(tip.stream().map(Component::getVisualOrderText).toList());
         }
     }
 
@@ -518,9 +514,9 @@ public final class AcceleratorTargetPickerScreen extends Screen {
 
     public static ItemStack resolveIcon(String itemId) {
         if (itemId == null || itemId.isBlank()) return ItemStack.EMPTY;
-        Identifier id = Identifier.tryParse(itemId);
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
         if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
-            return new ItemStack(BuiltInRegistries.ITEM.getValue(id));
+            return new ItemStack(BuiltInRegistries.ITEM.get(id));
         }
         return new ItemStack(Items.BARRIER);
     }
@@ -533,9 +529,9 @@ public final class AcceleratorTargetPickerScreen extends Screen {
 
     private static String itemDisplayName(String itemId) {
         if (itemId == null || itemId.isBlank()) return "—";
-        Identifier id = Identifier.tryParse(itemId);
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
         if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
-            return new ItemStack(BuiltInRegistries.ITEM.getValue(id)).getHoverName().getString();
+            return new ItemStack(BuiltInRegistries.ITEM.get(id)).getHoverName().getString();
         }
         return itemId;
     }

@@ -1,10 +1,35 @@
 package com.justenoughoritech.accel;
 
+import net.minecraft.core.Direction;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class AcceleratorSimulationTest {
+
+    @Test
+    void oritech1213DefaultsAndCollisionEnergyLimits() {
+        var cfg = AcceleratorConfig.DEFAULT;
+        assertFalse(cfg.bendTripleMin());
+        assertEquals(3f, cfg.particleBendDistance(1f, 2f));
+        assertEquals(2f, cfg.maxGateDistanceFor(1f));
+        assertEquals(3f, cfg.maxGateDistanceFor(36f));
+        assertEquals(10f, cfg.maxGateDistanceFor(900f));
+        assertEquals(1_000_000_000L, cfg.totalTachyonCollisionRf(10_000));
+        assertEquals(Integer.MAX_VALUE, cfg.totalTachyonCollisionRf(15_000));
+        assertEquals("oritech:accelerator_controller", AcceleratorParts.CONTROLLER_BLOCK);
+        assertEquals("oritech:particle_collector_block", AcceleratorParts.COLLECTOR_BLOCK);
+    }
+
+    @Test
+    void bentRingAcceptsStemAndDiagonalWhileSwitchAlsoAcceptsStraightFront() {
+        assertTrue(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 1, false, 1, 0));
+        assertTrue(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 1, false, -1, -1));
+        assertFalse(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 1, false, -1, 1));
+        assertFalse(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 1, false, -1, 0));
+        assertTrue(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 1, true, -1, 0));
+        assertFalse(AcceleratorSimulation.acceptsRingEntry(Direction.EAST, 0, false, 0, 1));
+    }
 
     @Test
     void sensorComparatorMatchesOritechBytecodeThresholdsExactly() {
@@ -24,7 +49,7 @@ class AcceleratorSimulationTest {
 
     @Test
     void startupMaxGateDistAllowsD2EmptyChamferButRequiresGuideForD3() {
-        // D=2 empty chamfer: 2*sqrt(2)=2.828, (int)=2 <= 2.0 -> succeeds on Lap 1!
+        // D=2 empty chamfer: two diagonal search steps fit the startup range -> succeeds on Lap 1!
         var req = AcceleratorDesigner.Request.compactCollider(100);
         var ringD2 = AcceleratorDesigner.buildOctagon(5, 2, 4, req, AcceleratorConfig.DEFAULT);
         var resD2 = AcceleratorSimulation.simulate(ringD2, AcceleratorConfig.DEFAULT,
@@ -32,7 +57,7 @@ class AcceleratorSimulationTest {
         assertEquals(AcceleratorSimulation.Status.COLLIDED, resD2.status());
         assertTrue(resD2.collisionEnergy() >= 100);
 
-        // D=3 with diagonal guides removed: 3*sqrt(2)=4.24 -> (int)=4 > 2.0 on Lap 1 -> DERAILED_NO_GATE!
+        // D=3 with diagonal guides removed: three diagonal steps exceed the startup range on Lap 1 -> DERAILED_NO_GATE!
         var ringD3 = AcceleratorDesigner.buildOctagon(5, 3, 6, req, AcceleratorConfig.DEFAULT);
         // Strip the 4 diagonal guides at k=2
         ringD3.set(1, 3, AcceleratorParts.Kind.EMPTY);
@@ -52,27 +77,27 @@ class AcceleratorSimulationTest {
     }
 
     @Test
-    void exp17TripleMinAndExp12SumBendFormulasDivergeAsExpected() {
+    void defaultSumBendAndOptionalTripleMinDivergeAsExpected() {
         // S=3, D=1: straight arm=2 blocks between corners, diag=1.414.
-        // exp17 (3*min + max): 3*1.414 + 2 = 6.24 -> max bend speed = (6.24 * 2.5)^2 ≈ 243 m/s
-        // exp12 (a + b): 1.414 + 2 = 3.414 -> max bend speed = (3.414 * 2.5)^2 ≈ 72 m/s
+        // Optional (3*min + max): 3*1.414 + 2 = 6.24 -> max bend speed = (6.24 * 2.5)^2 ≈ 243 m/s
+        // Default (a + b): 1.414 + 2 = 3.414 -> max bend speed = (3.414 * 2.5)^2 ≈ 72 m/s
         var small = AcceleratorDesigner.buildOctagon(3, 1, 2,
                 AcceleratorDesigner.Request.compactCollider(150), AcceleratorConfig.DEFAULT);
 
-        var exp17Cfg = AcceleratorConfig.DEFAULT;
-        var exp12Cfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 10_000, 15_000,
-                1_000_000, 1.0, 50_000, false);
+        var defaultCfg = AcceleratorConfig.DEFAULT;
+        var tripleCfg = new AcceleratorConfig(10, 2.5, 10, 5_000_000L, 5_000, 10_000, 15_000,
+                1_000_000, 1.0, 50_000, true);
 
-        var sim17 = AcceleratorSimulation.simulate(small, exp17Cfg,
+        var triple = AcceleratorSimulation.simulate(small, tripleCfg,
                 AcceleratorSimulation.SimParams.forTarget(150, AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER));
-        var sim12 = AcceleratorSimulation.simulate(small, exp12Cfg,
+        var standard = AcceleratorSimulation.simulate(small, defaultCfg,
                 AcceleratorSimulation.SimParams.forTarget(150, AcceleratorSimulation.InjectionMode.DELAYED_COLLIDER));
 
-        assertEquals(AcceleratorSimulation.Status.COLLIDED, sim17.status(),
-                "exp17 3*min+max should easily handle 150 m/s on S=3,D=1");
-        assertEquals(AcceleratorSimulation.Status.DERAILED_FAST, sim12.status(),
-                "exp12 a+b must derail before 150 m/s on S=3,D=1");
-        assertTrue(sim12.peakSpeed() < 120, "exp12 derail speed was " + sim12.peakSpeed());
+        assertEquals(AcceleratorSimulation.Status.COLLIDED, triple.status(),
+                "Optional 3*min+max should easily handle 150 m/s on S=3,D=1");
+        assertEquals(AcceleratorSimulation.Status.DERAILED_FAST, standard.status(),
+                "Default a+b must derail before 150 m/s on S=3,D=1");
+        assertTrue(standard.peakSpeed() < 120, "Default derail speed was " + standard.peakSpeed());
     }
 
     @Test
@@ -88,10 +113,12 @@ class AcceleratorSimulationTest {
 
         // Tiny motor RF buffer triggers motorBufferExceeded flag cleanly
         var tinyBufCfg = new AcceleratorConfig(10, 2.5, 10, 1_000L, 5_000, 10_000, 15_000,
-                1_000_000, 1.0, 50_000, true);
+                1_000_000, 1.0, 50_000, false);
         var simTinyBuf = AcceleratorSimulation.simulate(built.layout(), tinyBufCfg,
                 AcceleratorSimulation.SimParams.forTarget(1_000, AcceleratorSimulation.InjectionMode.SINGLE_BEAM_SWITCH));
         assertTrue(simTinyBuf.motorBufferExceeded());
+        assertEquals(101, simTinyBuf.peakSpeed(), "The next acceleration would cost 1010 RF");
+        assertFalse(simTinyBuf.isSuccess(1_000));
     }
 
     @Test
@@ -128,7 +155,7 @@ class AcceleratorSimulationTest {
 
     @Test
     void realOritechDeltaTime005fMatchesOneMeterPerSecondStartupPhysics() {
-        // Under real Oritech 2.0.0 AcceleratorParticleLogic.update(): remaining = velocity * 0.05f blocks/tick.
+        // Under real Oritech 1.2.13 AcceleratorParticleLogic.update(): remaining = velocity * 0.05f blocks/tick.
         // Starting at v=1 m/s, crossing even 1 single block to the first adjacent motor takes 18 ticks (0.9s),
         // because distToNext starts at 1.0 and reach threshold is distToNext - 0.1 (0.90 / 0.05 = 18 ticks).
         var ring = AcceleratorDesigner.buildOctagon(5, 1, 12,

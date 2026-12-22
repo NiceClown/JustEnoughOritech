@@ -62,7 +62,7 @@ public final class BlueprintBenchMenu extends AbstractContainerMenu {
             }
         });
 
-        addStandardInventorySlots(inventory, 12, 148);
+        PrinterMenu.addPlayerSlots(inventory, 12, 148, this::addSlot);
         refreshResult();
     }
 

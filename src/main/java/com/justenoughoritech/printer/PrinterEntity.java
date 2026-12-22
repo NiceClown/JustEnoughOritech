@@ -3,16 +3,18 @@ package com.justenoughoritech.printer;
 import com.justenoughoritech.network.ServerConfigReader;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.mojang.authlib.GameProfile;
+import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
@@ -32,21 +34,20 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.CommonHooks;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.ItemHandlerHelper;
 import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.item.ItemResource;
-import net.neoforged.neoforge.transfer.transaction.Transaction;
 
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -224,7 +225,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
     private void applyDefaultPlacement(ServerLevel server, BuildableLayout checked, BlueprintData data) {
         if (data.anchor().isPresent()) {
             var worldAnchor = data.anchor().get();
-            if (worldAnchor.dimension().equals(server.dimension().identifier())
+            if (worldAnchor.dimension().equals(server.dimension().location())
                     && withinBuildDistance(worldAnchor.origin(), checked)
                     && fits(server, worldAnchor.origin(), checked, worldAnchor.rotation())) {
                 anchored = true;
@@ -445,7 +446,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
                     actions++;
                     var donePlan = printer.placements.get(printer.placements.size() - printer.cursor);
                     lastEffectPos = printer.anchor().offset(donePlan.x(), donePlan.y(), donePlan.z());
-                    lastEffectState = BuiltInRegistries.BLOCK.getValue(Identifier.parse(donePlan.blockId())).defaultBlockState();
+                    lastEffectState = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(donePlan.blockId())).defaultBlockState();
                 }
             } else {
                 BlockState placedState = printer.stepBuild(server, actor, onlineOwner, creative);
@@ -493,17 +494,23 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             state = OBSTRUCTED;
             return null;
         }
-        var blockId = Identifier.tryParse(plan.blockId());
+        var blockId = ResourceLocation.tryParse(plan.blockId());
         if (blockId == null || !BuiltInRegistries.BLOCK.containsKey(blockId)) {
             state = OBSTRUCTED;
             return null;
         }
-        var build = BuiltInRegistries.BLOCK.getValue(blockId);
+        var build = BuiltInRegistries.BLOCK.get(blockId);
         BlockState current = server.getBlockState(where);
-        BlockState next = oriented(build, plan);
+        BlockState next = oriented(server, where, build, plan);
         if (current.is(build)) {
-            if (!PlacementStates.matchesWorldState(current, build, plan)) {
-                server.setBlock(where, next, Block.UPDATE_ALL);
+            // Reactor shell plans derive their facing from the rotated wall, not the property map.
+            boolean wallFacing = ReactorLayout.CONTROLLER.equals(plan.blockId())
+                    || ReactorLayout.ENERGY_PORT.equals(plan.blockId());
+            if (wallFacing ? !current.equals(next) : !PlacementStates.matchesWorldState(current, build, plan)) {
+                if (!server.setBlock(where, next, Block.UPDATE_ALL)) {
+                    state = OBSTRUCTED;
+                    return null;
+                }
                 if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
             }
             advanceCursor();
@@ -529,23 +536,29 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             state = MATERIALS;
             return null;
         }
-        try (var transaction = Transaction.openRoot()) {
-            boolean adjacent = extractAdjacent(server, required, transaction);
-            int slot = adjacent || onlineOwner == null ? -1 : findInInventory(onlineOwner.getInventory(), required);
-            if (!adjacent && slot < 0) {
-                state = MATERIALS;
-                return null;
-            }
-            if (!place(server, actor, where, next)) {
-                state = OBSTRUCTED;
-                return null;
-            }
-            if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
-            transaction.commit();
-            if (slot >= 0) onlineOwner.getInventory().removeItem(slot, 1);
-            advanceCursor();
-            return next;
+        var supply = extractAdjacent(server, required);
+        if (supply == null && onlineOwner != null) {
+            var inventory = onlineOwner.getInventory();
+            int slot = findInInventory(inventory, required);
+            if (slot >= 0) supply = new Supply(inventory.removeItem(slot, 1), null, slot);
         }
+        if (supply == null || supply.stack().isEmpty()) {
+            state = MATERIALS;
+            return null;
+        }
+        boolean placed = false;
+        try {
+            placed = place(server, actor, where, next);
+        } finally {
+            if (!placed) refund(server, supply, onlineOwner);
+        }
+        if (!placed) {
+            state = OBSTRUCTED;
+            return null;
+        }
+        if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
+        advanceCursor();
+        return next;
     }
 
     /** Returns 1 if removed, 0 if skipped (already gone), -1 if halted (obstructed / storage full). */
@@ -557,18 +570,18 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             state = OBSTRUCTED;
             return -1;
         }
-        var blockId = Identifier.tryParse(plan.blockId());
+        var blockId = ResourceLocation.tryParse(plan.blockId());
         if (blockId == null || !BuiltInRegistries.BLOCK.containsKey(blockId)) {
             advanceCursor();
             return 0;
         }
-        var expected = BuiltInRegistries.BLOCK.getValue(blockId);
+        var expected = BuiltInRegistries.BLOCK.get(blockId);
         var current = server.getBlockState(where);
         if (!current.is(expected)) {
             advanceCursor();
             return 0;
         }
-        if (CommonHooks.fireBlockBreak(server, actor.gameMode(), actor, where, current).isCanceled()) {
+        if (CommonHooks.fireBlockBreak(server, actor.gameMode.getGameModeForPlayer(), actor, where, current).isCanceled()) {
             state = OBSTRUCTED;
             return -1;
         }
@@ -586,23 +599,20 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             state = OBSTRUCTED;
             return -1;
         }
-        try (var transaction = Transaction.openRoot()) {
-            boolean stored = insertAdjacent(server, drop, transaction);
-            boolean canGivePlayer = !stored && onlineOwner != null && canAcceptInventory(onlineOwner.getInventory(), drop);
-            if (!stored && !canGivePlayer) {
-                state = STORAGE_FULL;
-                return -1;
-            }
-            if (!server.removeBlock(where, false)) {
-                state = OBSTRUCTED;
-                return -1;
-            }
-            if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
-            transaction.commit();
-            if (canGivePlayer) onlineOwner.getInventory().add(new ItemStack(drop));
-            advanceCursor();
-            return 1;
+        var stack = new ItemStack(drop);
+        if (!insertAdjacent(server, stack, true, where) && !canAcceptInventory(onlineOwner, stack)) {
+            state = STORAGE_FULL;
+            return -1;
         }
+        if (!server.removeBlock(where, false)) {
+            state = OBSTRUCTED;
+            return -1;
+        }
+        // Removal can invalidate a capability or fill the last slot through a neighbor update.
+        if (!insertAdjacent(server, stack, false, where)) giveOrDrop(server, onlineOwner, stack);
+        if (layout.isAccelerator()) PlacementStates.resetAcceleratorCache(where);
+        advanceCursor();
+        return 1;
     }
 
     private static void emitEffect(ServerLevel server, BlockPos printerPos, BlockPos targetPos, BlockState state, boolean deconstruct) {
@@ -610,7 +620,8 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         var event = deconstruct ? sound.getBreakSound() : sound.getPlaceSound();
         float pitch = 0.95f + server.getRandom().nextFloat() * 0.15f;
         server.playSound(null, targetPos, event, SoundSource.BLOCKS, 0.45f, pitch);
-        var particle = new DustParticleOptions(deconstruct ? DISMANTLE_PARTICLE_COLOR : BUILD_PARTICLE_COLOR, 0.7f);
+        var color = Vec3.fromRGB24(deconstruct ? DISMANTLE_PARTICLE_COLOR : BUILD_PARTICLE_COLOR);
+        var particle = new DustParticleOptions(color.toVector3f(), 0.7f);
         double sx = printerPos.getX() + 0.5, sy = printerPos.getY() + 1.0, sz = printerPos.getZ() + 0.5;
         double tx = targetPos.getX() + 0.5, ty = targetPos.getY() + 0.5, tz = targetPos.getZ() + 0.5;
         server.sendParticles(particle, tx, ty, tz, 2, 0.12, 0.12, 0.12, 0.0);
@@ -631,44 +642,73 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         return true;
     }
 
-    private BlockState oriented(Block block, ReactorLayout.Placement plan) {
+    private BlockState oriented(ServerLevel level, BlockPos pos, Block block, ReactorLayout.Placement plan) {
+        if (!plan.properties().isEmpty()) {
+            var properties = PlacementStates.adjustForRedstone(level, pos, plan.blockId(), plan.properties());
+            return PlacementStates.applyProperties(block.defaultBlockState(), properties);
+        }
         return PlacementStates.resolveState(block, plan, layout.buildWidth(rotation), !layout.isAccelerator());
     }
 
-    private boolean extractAdjacent(ServerLevel level, Item item, Transaction transaction) {
+    private record Supply(ItemStack stack, Direction side, int slot) {}
+
+    private Supply extractAdjacent(ServerLevel level, Item item) {
         for (var dir : Direction.values()) {
             var handler = adjacentStorage(level, dir);
             if (handler == null) continue;
-            for (int i = 0; i < handler.size(); i++) {
-                ItemResource resource = handler.getResource(i);
-                if (!resource.isEmpty() && resource.getItem() == item && handler.extract(i, resource, 1, transaction) == 1)
-                    return true;
+            for (int slot = 0; slot < handler.getSlots(); slot++) {
+                if (!handler.getStackInSlot(slot).is(item)) continue;
+                var stack = handler.extractItem(slot, 1, false);
+                if (stack.isEmpty()) continue;
+                var supply = new Supply(stack, dir, slot);
+                if (stack.is(item)) return supply;
+                refund(level, supply, null);
             }
         }
-        return false;
+        return null;
     }
 
-    private boolean insertAdjacent(ServerLevel level, Item item, Transaction transaction) {
-        var resource = ItemResource.of(item);
+    // 1.21.1 handlers have no rollback. Return the actual stack, including its components.
+    private void refund(ServerLevel level, Supply supply, ServerPlayer player) {
+        ItemStack stack = supply.stack();
+        if (supply.side() != null) {
+            var handler = adjacentStorage(level, supply.side());
+            if (handler != null && supply.slot() < handler.getSlots()) {
+                stack = handler.insertItem(supply.slot(), stack, false);
+            }
+            if (stack.isEmpty() || insertAdjacent(level, stack, false, null)) return;
+        } else if (player != null && player.getInventory().getItem(supply.slot()).isEmpty()
+                && player.getInventory().add(supply.slot(), stack)) {
+            return;
+        }
+        giveOrDrop(level, player, stack);
+    }
+
+    private void giveOrDrop(ServerLevel level, ServerPlayer player, ItemStack stack) {
+        if (player != null && player.getInventory().add(stack)) return;
+        Containers.dropItemStack(level, worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
+                worldPosition.getZ() + 0.5, stack);
+    }
+
+    private boolean insertAdjacent(ServerLevel level, ItemStack stack, boolean simulate, BlockPos excluded) {
         for (var dir : Direction.values()) {
+            if (excluded != null && worldPosition.relative(dir).equals(excluded)) continue;
             var handler = adjacentStorage(level, dir);
-            if (handler == null) continue;
-            if (handler.insert(resource, 1, transaction) == 1) return true;
+            if (handler != null && ItemHandlerHelper.insertItem(handler, stack, simulate).isEmpty()) return true;
         }
         return false;
     }
 
-    private static boolean canAcceptInventory(Inventory inventory, Item item) {
-        for (int i = 0; i < 36; i++) {
-            var stack = inventory.getItem(i);
-            if (stack.isEmpty() || (stack.is(item) && stack.getCount() < stack.getMaxStackSize())) return true;
-        }
-        return false;
+    private static boolean canAcceptInventory(ServerPlayer player, ItemStack stack) {
+        if (player == null) return false;
+        var inventory = player.getInventory();
+        return inventory.getFreeSlot() >= 0 || inventory.getSlotWithRemainingSpace(stack) >= 0;
     }
 
-    private ResourceHandler<ItemResource> adjacentStorage(ServerLevel level, Direction direction) {
+    private IItemHandler adjacentStorage(ServerLevel level, Direction direction) {
         var pos = worldPosition.relative(direction);
-        return level.hasChunkAt(pos) ? level.getCapability(Capabilities.Item.BLOCK, pos, direction.getOpposite()) : null;
+        return level.hasChunkAt(pos)
+                ? level.getCapability(Capabilities.ItemHandler.BLOCK, pos, direction.getOpposite()) : null;
     }
 
     private void resetInspection() {
@@ -682,7 +722,7 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
             return;
         if (operationMode == PrinterControlRequest.OperationMode.DECONSTRUCT) {
             report = new PrinterReport(worldPosition, anchor(), null, false, List.of());
-            PacketDistributor.sendToPlayersTrackingChunk(level, ChunkPos.containing(worldPosition), report);
+            PacketDistributor.sendToPlayersTrackingChunk(level, new ChunkPos(worldPosition), report);
             inspection = null;
             nextInspection = level.getGameTime() + 20;
             return;
@@ -696,35 +736,41 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
                 .map(entry -> new PrinterReport.Missing(BuiltInRegistries.ITEM.getKey(entry.getKey()), entry.getValue()))
                 .sorted(Comparator.comparing(entry -> entry.item().toString())).toList();
         report = new PrinterReport(worldPosition, inspection.origin(), inspection.obstruction(), inspection.unloaded(), missing);
-        PacketDistributor.sendToPlayersTrackingChunk(level, ChunkPos.containing(worldPosition), report);
+        PacketDistributor.sendToPlayersTrackingChunk(level, new ChunkPos(worldPosition), report);
         inspection = null;
         nextInspection = level.getGameTime() + 20;
     }
 
     private void subtractSupplies(ServerLevel level, ServerPlayer owner, Map<Item, Integer> remaining) {
         if (remaining.isEmpty()) return;
-        // One uncommitted transaction accounts for shared inventories without consuming items.
-        try (var transaction = Transaction.openRoot()) {
-            for (var direction : Direction.values()) {
-                var storage = adjacentStorage(level, direction);
-                if (storage == null) continue;
-                for (int slot = 0; slot < storage.size(); slot++) {
-                    var resource = storage.getResource(slot);
-                    if (resource.isEmpty()) continue;
-                    int need = remaining.getOrDefault(resource.getItem(), 0);
-                    if (need > 0) remaining.put(resource.getItem(), need - storage.extract(slot, resource, need, transaction));
-                }
+        // Multiple faces may expose the same inventory or wrap the same live stacks.
+        var seenHandlers = Collections.newSetFromMap(new IdentityHashMap<IItemHandler, Boolean>());
+        var seenStacks = Collections.newSetFromMap(new IdentityHashMap<ItemStack, Boolean>());
+        for (var direction : Direction.values()) {
+            var storage = adjacentStorage(level, direction);
+            if (storage == null || !seenHandlers.add(storage)) continue;
+            for (int slot = 0; slot < storage.getSlots(); slot++) {
+                var stack = storage.getStackInSlot(slot);
+                if (stack.isEmpty() || seenStacks.contains(stack)) continue;
+                int need = remaining.getOrDefault(stack.getItem(), 0);
+                if (need <= 0) continue;
+                // Probe the same one-item extraction as a build step. Bulk slots can hold more
+                // than the maximum stack size that extractItem may return in a single call.
+                var extracted = storage.extractItem(slot, 1, true);
+                if (extracted.isEmpty() || !extracted.is(stack.getItem())) continue;
+                seenStacks.add(stack);
+                remaining.put(stack.getItem(), Math.max(0, need - stack.getCount()));
             }
         }
         if (owner == null) return;
-        for (int slot = 0; slot < 36; slot++) {
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
             var item = owner.getInventory().getItem(slot);
             if (!item.isEmpty()) remaining.computeIfPresent(item.getItem(), (ignored, need) -> Math.max(0, need - item.getCount()));
         }
     }
 
     private static int findInInventory(Inventory inventory, Item item) {
-        for (int i = 0; i < 36; i++) if (inventory.getItem(i).is(item)) return i;
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) if (inventory.getItem(i).is(item)) return i;
         return -1;
     }
 
@@ -741,27 +787,25 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
         }
     }
 
-    @Override
-    public void preRemoveSideEffects(BlockPos pos, BlockState blockState) {
-        super.preRemoveSideEffects(pos, blockState);
-        if (level != null && !level.isClientSide() && !blueprintSlot.getItem(0).isEmpty()) {
-            Containers.dropItemStack(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
-                    blueprintSlot.removeItemNoUpdate(0));
+    void dropBlueprint() {
+        if (level != null && !blueprintSlot.getItem(0).isEmpty()) {
+            Containers.dropItemStack(level, worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
+                    worldPosition.getZ() + 0.5, blueprintSlot.removeItemNoUpdate(0));
         }
     }
 
     @Override
-    protected void saveAdditional(ValueOutput output) {
-        super.saveAdditional(output);
+    protected void saveAdditional(CompoundTag output, HolderLookup.Provider lookup) {
+        super.saveAdditional(output, lookup);
         if (!blueprintSlot.getItem(0).isEmpty())
-            output.store("blueprint_item", ItemStack.CODEC, blueprintSlot.getItem(0));
-        output.storeNullable("owner", UUIDUtil.CODEC, owner);
-        output.storeNullable("blueprint", PrinterLayout.CODEC, blueprint);
-        output.storeNullable("origin", BlockPos.CODEC, origin);
+            output.put("blueprint_item", blueprintSlot.getItem(0).save(lookup));
+        if (owner != null) output.putUUID("owner", owner);
+        if (blueprint != null) output.put("blueprint", PrinterLayout.CODEC.encodeStart(NbtOps.INSTANCE, blueprint).getOrThrow());
+        if (origin != null) output.put("origin", NbtUtils.writeBlockPos(origin));
         output.putBoolean("anchored", anchored);
-        output.store("attach_face", Direction.CODEC, attachFace);
-        if (rotation != Rotation.NONE) output.store("rotation", Rotation.CODEC, rotation);
-        if (mirror != Mirror.NONE) output.store("mirror", Mirror.CODEC, mirror);
+        output.putString("attach_face", attachFace.getSerializedName());
+        if (rotation != Rotation.NONE) output.putString("rotation", rotation.getSerializedName());
+        if (mirror != Mirror.NONE) output.putString("mirror", mirror.getSerializedName());
         output.putInt("dx", dx);
         output.putInt("dy", dy);
         output.putInt("dz", dz);
@@ -771,37 +815,41 @@ public final class PrinterEntity extends BlockEntity implements MenuProvider {
     }
 
     @Override
-    protected void loadAdditional(ValueInput input) {
-        super.loadAdditional(input);
+    protected void loadAdditional(CompoundTag input, HolderLookup.Provider lookup) {
+        super.loadAdditional(input, lookup);
         resetInspection();
         loading = true;
         try {
-            blueprintSlot.setItem(0, input.read("blueprint_item", ItemStack.CODEC).orElse(ItemStack.EMPTY));
+            blueprintSlot.setItem(0, ItemStack.parseOptional(lookup, input.getCompound("blueprint_item")));
         } finally {
             loading = false;
         }
         loadedBlueprintData = blueprintSlot.getItem(0).get(PrinterContent.BLUEPRINT_DATA.get());
-        owner = input.read("owner", UUIDUtil.CODEC).orElse(null);
-        blueprint = input.read("blueprint", PrinterLayout.CODEC)
-                .orElse(loadedBlueprintData == null ? null : loadedBlueprintData.layout());
-        origin = input.read("origin", BlockPos.CODEC).orElse(null);
-        anchored = input.getBooleanOr("anchored", false);
-        attachFace = input.read("attach_face", Direction.CODEC).orElse(Direction.UP);
-        rotation = input.read("rotation", Rotation.CODEC).orElse(Rotation.NONE);
-        mirror = ReactorLayout.Orientation.canonicalMirror(input.read("mirror", Mirror.CODEC).orElse(Mirror.NONE));
-        dx = Math.clamp(input.getIntOr("dx", 0), -SHIFT, SHIFT);
-        dy = Math.clamp(input.getIntOr("dy", 0), -SHIFT, SHIFT);
-        dz = Math.clamp(input.getIntOr("dz", 0), -SHIFT, SHIFT);
+        owner = input.hasUUID("owner") ? input.getUUID("owner") : null;
+        blueprint = read(input, "blueprint", PrinterLayout.CODEC, loadedBlueprintData == null ? null : loadedBlueprintData.layout());
+        origin = NbtUtils.readBlockPos(input, "origin").orElse(null);
+        anchored = input.getBoolean("anchored");
+        attachFace = read(input, "attach_face", Direction.CODEC, Direction.UP);
+        rotation = read(input, "rotation", Rotation.CODEC, Rotation.NONE);
+        mirror = ReactorLayout.Orientation.canonicalMirror(read(input, "mirror", Mirror.CODEC, Mirror.NONE));
+        dx = Math.clamp(input.getInt("dx"), -SHIFT, SHIFT);
+        dy = Math.clamp(input.getInt("dy"), -SHIFT, SHIFT);
+        dz = Math.clamp(input.getInt("dz"), -SHIFT, SHIFT);
         redstoneMode = parseEnum(PrinterControlRequest.RedstoneMode.class,
-                input.getStringOr("redstone_mode", PrinterControlRequest.RedstoneMode.HIGH.name()),
+                input.getString("redstone_mode"),
                 PrinterControlRequest.RedstoneMode.HIGH);
         operationMode = parseEnum(PrinterControlRequest.OperationMode.class,
-                input.getStringOr("operation_mode", PrinterControlRequest.OperationMode.BUILD.name()),
+                input.getString("operation_mode"),
                 PrinterControlRequest.OperationMode.BUILD);
         layout = blueprint == null || origin == null ? null : blueprint.resolveBuildable(PrinterLayout.LIMIT);
         placements = layout == null ? List.of() : layout.placements(rotation, mirror);
-        cursor = Math.clamp(input.getIntOr("progress", 0), 0, placements.size());
+        cursor = Math.clamp(input.getInt("progress"), 0, placements.size());
         state = layout == null ? IDLE : cursor == placements.size() ? COMPLETE : WAITING;
+    }
+
+    private static <T> T read(CompoundTag tag, String key, Codec<T> codec, T fallback) {
+        var value = tag.get(key);
+        return value == null ? fallback : codec.parse(NbtOps.INSTANCE, value).result().orElse(fallback);
     }
 
     private static <E extends Enum<E>> E parseEnum(Class<E> type, String name, E fallback) {

@@ -14,6 +14,7 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -99,6 +100,16 @@ class AcceleratorPrinterAndScannerTest {
         assertTrue(PlacementStates.matchesProperties(AcceleratorParts.RING_BLOCK, expectedCorner, expectedCorner));
         assertFalse(PlacementStates.matchesProperties(AcceleratorParts.RING_BLOCK,
                 Map.of("facing", "east", "bent", "2", "redstone_state", "3"), expectedCorner));
+    }
+
+    @Test
+    void poweredSwitchKeepsItsFacingAndStoresTheOriginalBend() {
+        for (String bend : List.of("1", "2")) {
+            var planned = Map.of("facing", "west", "bent", bend, "redstone_state", "0");
+            var powered = PlacementStates.poweredSwitch(planned);
+            assertEquals(Map.of("facing", "west", "bent", "0", "redstone_state", bend), powered);
+            assertTrue(PlacementStates.matchesProperties(AcceleratorParts.RING_BLOCK, powered, planned));
+        }
     }
 
     @Test

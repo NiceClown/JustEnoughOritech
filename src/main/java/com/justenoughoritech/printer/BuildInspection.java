@@ -3,7 +3,7 @@ package com.justenoughoritech.printer;
 import com.justenoughoritech.sim.ReactorLayout;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -74,8 +74,8 @@ public final class BuildInspection {
 
     private Block block(String blockId) {
         return palette.computeIfAbsent(blockId, id -> {
-            var parsed = Identifier.tryParse(id);
-            return parsed == null ? Blocks.AIR : BuiltInRegistries.BLOCK.getValue(parsed);
+            var parsed = ResourceLocation.tryParse(id);
+            return parsed == null ? Blocks.AIR : BuiltInRegistries.BLOCK.get(parsed);
         });
     }
 

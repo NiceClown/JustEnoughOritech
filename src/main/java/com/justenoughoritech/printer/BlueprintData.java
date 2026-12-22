@@ -5,7 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Rotation;
 
 import java.util.Objects;
@@ -66,7 +66,7 @@ public record BlueprintData(PrinterLayout layout, Optional<Anchor> anchor, Strin
         };
     }
 
-    public record Anchor(Identifier dimension, BlockPos origin, Rotation rotation) {
+    public record Anchor(ResourceLocation dimension, BlockPos origin, Rotation rotation) {
         public Anchor {
             Objects.requireNonNull(dimension, "dimension");
             Objects.requireNonNull(origin, "origin");
@@ -74,21 +74,21 @@ public record BlueprintData(PrinterLayout layout, Optional<Anchor> anchor, Strin
         }
 
         public static final Codec<Anchor> CODEC = RecordCodecBuilder.create(i -> i.group(
-                Identifier.CODEC.fieldOf("dimension").forGetter(Anchor::dimension),
+                ResourceLocation.CODEC.fieldOf("dimension").forGetter(Anchor::dimension),
                 BlockPos.CODEC.fieldOf("origin").forGetter(Anchor::origin),
                 Rotation.CODEC.fieldOf("rotation").forGetter(Anchor::rotation)
         ).apply(i, Anchor::new));
 
         public static final StreamCodec<RegistryFriendlyByteBuf, Anchor> STREAM_CODEC = StreamCodec.of(
                 (buf, anchor) -> {
-                    Identifier.STREAM_CODEC.encode(buf, anchor.dimension());
+                    ResourceLocation.STREAM_CODEC.encode(buf, anchor.dimension());
                     buf.writeBlockPos(anchor.origin());
-                    Rotation.STREAM_CODEC.encode(buf, anchor.rotation());
+                    buf.writeEnum(anchor.rotation());
                 },
                 buf -> new Anchor(
-                        Identifier.STREAM_CODEC.decode(buf),
+                        ResourceLocation.STREAM_CODEC.decode(buf),
                         buf.readBlockPos(),
-                        Rotation.STREAM_CODEC.decode(buf)
+                        buf.readEnum(Rotation.class)
                 )
         );
     }

@@ -20,7 +20,7 @@ public record AcceleratorConfig(
             10, 2.5, 10, 5_000_000L,
             5_000, 10_000, 15_000,
             1_000_000, 1.0, 50_000,
-            true
+            false
     );
 
     public boolean isValid() {
@@ -164,21 +164,22 @@ public record AcceleratorConfig(
         return 15;
     }
 
-    /** Exact replica of Oritech {@code ParticleAcceleratorBlockEntity.createCollisionParticles} ray count. */
+    /** Exact replica of Oritech {@code AcceleratorControllerBlockEntity.createCollisionParticles} ray count. */
     public static int tachyonRayCount(long collisionEnergy) {
         if (collisionEnergy <= 0L) return 0;
         return (int) (Math.sqrt(collisionEnergy) / 2.0 + 1.0);
     }
 
-    /** Exact replica of Oritech {@code ParticleAcceleratorBlockEntity.createCollisionParticles} max ray range. */
+    /** Exact replica of Oritech {@code AcceleratorControllerBlockEntity.createCollisionParticles} max ray range. */
     public static int tachyonMaxRange(long collisionEnergy) {
         return tachyonRayCount(collisionEnergy) / 3;
     }
 
-    /** Exact replica of Oritech {@code ParticleAcceleratorBlockEntity.createCollisionParticles} total RF. */
+    /** Exact replica of Oritech {@code AcceleratorControllerBlockEntity.createCollisionParticles} total RF. */
     public long totalTachyonCollisionRf(long collisionEnergy) {
         if (collisionEnergy <= 0L) return 0L;
         double half = collisionEnergy / 2.0f;
-        return (long) (Math.pow(half, 2.0) * (4.0 * tachyonCollisionEnergyFactor) * accelerationRfCost);
+        // Oritech narrows the total to an int before dividing it among the rays.
+        return (int) (Math.pow(half, 2.0) * (4.0 * tachyonCollisionEnergyFactor) * accelerationRfCost);
     }
 }

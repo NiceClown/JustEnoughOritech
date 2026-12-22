@@ -6,7 +6,6 @@ import com.justenoughoritech.sim.ReactorInputs;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.justenoughoritech.sim.ReactorParts;
 import com.justenoughoritech.sim.ReactorSimulation;
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -22,9 +21,9 @@ class BlueprintUseAndSliceTest {
     private static final ReactorParts.Part SINGLE = part("oritech:reactor_rod", ReactorParts.Kind.ROD, 1, 1);
     private static final ReactorParts.Part DOUBLE = part("oritech:reactor_double_rod", ReactorParts.Kind.ROD, 2, 4);
     private static final ReactorParts.Part QUAD = part("oritech:reactor_quad_rod", ReactorParts.Kind.ROD, 4, 12);
-    private static final ReactorParts.Part REFLECTOR = part("oritech:reactor_neutron_reflector", ReactorParts.Kind.REFLECTOR, 0, 0);
-    private static final ReactorParts.Part VENT = part("oritech:reactor_heat_vent", ReactorParts.Kind.VENT, 0, 0);
-    private static final ReactorParts.Part ABSORBER = part("oritech:reactor_heat_absorber", ReactorParts.Kind.ABSORBER, 0, 0);
+    private static final ReactorParts.Part REFLECTOR = part("oritech:reactor_reflector", ReactorParts.Kind.REFLECTOR, 0, 0);
+    private static final ReactorParts.Part VENT = part("oritech:reactor_vent", ReactorParts.Kind.VENT, 0, 0);
+    private static final ReactorParts.Part ABSORBER = part("oritech:reactor_condenser", ReactorParts.Kind.ABSORBER, 0, 0);
 
     @Test
     void clampSliceEnforcesZeroToMaxLayerBounds() {
@@ -123,7 +122,7 @@ class BlueprintUseAndSliceTest {
         for (int rfPerPulse : new int[]{128, 38}) {
             var cfg = new ReactorConfig(64, rfPerPulse, 16, 4, 100, 2000, 600, 25_000, false, 2400);
             var sim = new ReactorSimulation(layout, cfg,
-                    new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                    new ReactorInputs.Fuel(null, 10_000), null);
             sim.start();
             sim.tick();
             assertEquals(sim.generation(), ReactorBlueprintItem.Stats.estimatedRawRf(layout, rfPerPulse),

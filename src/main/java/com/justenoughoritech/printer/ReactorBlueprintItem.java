@@ -12,18 +12,18 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Rotation;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class ReactorBlueprintItem extends Item {
@@ -35,15 +35,15 @@ public final class ReactorBlueprintItem extends Item {
     }
 
     @Override
-    public InteractionResult use(Level level, Player player, InteractionHand hand) {
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         var stack = player.getItemInHand(hand);
         var data = stack.get(PrinterContent.BLUEPRINT_DATA.get());
-        if (data == null) return InteractionResult.PASS;
+        if (data == null) return InteractionResultHolder.pass(stack);
         if (level.isClientSide()) {
             var handler = clientUseHandler;
             if (handler != null) handler.accept(stack, player.isSecondaryUseActive());
         }
-        return InteractionResult.SUCCESS;
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }
 
     @Override
@@ -65,7 +65,7 @@ public final class ReactorBlueprintItem extends Item {
         if (key == null) return InteractionResult.PASS;
         String id = key.toString();
 
-        boolean isReactorController = "oritech:nuclear_reactor_controller".equals(id);
+        boolean isReactorController = ReactorLayout.CONTROLLER.equals(id);
         boolean isAcceleratorPart = AcceleratorParts.isAcceleratorBlockId(id);
         if (!isReactorController && !isAcceleratorPart) {
             return InteractionResult.PASS;
@@ -77,12 +77,12 @@ public final class ReactorBlueprintItem extends Item {
 
         if (isAcceleratorPart) {
             if (!settings.acceleratorCompatible()) {
-                player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"));
+                player.displayClientMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"), true);
                 return InteractionResult.CONSUME;
             }
             var scannedOpt = AcceleratorWorldScanner.scan(server, pos, settings.acceleratorConfig().maxGateDist());
             if (scannedOpt.isEmpty()) {
-                player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"));
+                player.displayClientMessage(Component.translatable("gui.just_enough_oritech.accel.scan_failed"), true);
                 return InteractionResult.CONSUME;
             }
             var scanned = scannedOpt.get();
@@ -93,22 +93,22 @@ public final class ReactorBlueprintItem extends Item {
                     : "Accel " + scanned.layout().width() + "x" + scanned.layout().length();
             var nextData = new BlueprintData(
                     PrinterLayout.from(scanned.layout()),
-                    Optional.of(new BlueprintData.Anchor(server.dimension().identifier(), scanned.origin(), Rotation.NONE)),
+                    Optional.of(new BlueprintData.Anchor(server.dimension().location(), scanned.origin(), Rotation.NONE)),
                     label);
             stack.set(PrinterContent.BLUEPRINT_DATA.get(), nextData);
             server.playSound(null, pos, SoundEvents.UI_CARTOGRAPHY_TABLE_TAKE_RESULT, SoundSource.PLAYERS, 0.7f, 1.15f);
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.accel.scanned",
-                    scanned.layout().width(), scanned.layout().length(), scanned.layout().totalBlocks()));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.accel.scanned",
+                    scanned.layout().width(), scanned.layout().length(), scanned.layout().totalBlocks()), true);
             return InteractionResult.SUCCESS;
         }
 
         if (!settings.compatible()) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_scan_failed"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.blueprint_scan_failed"), true);
             return InteractionResult.CONSUME;
         }
         var resultOpt = ReactorWorldScanner.scan(server, pos, settings.maxSize());
         if (resultOpt.isEmpty()) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_scan_failed"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.blueprint_scan_failed"), true);
             return InteractionResult.CONSUME;
         }
         var scanned = resultOpt.get();
@@ -119,54 +119,54 @@ public final class ReactorBlueprintItem extends Item {
                 : scanned.layout().width() + "x" + scanned.layout().length() + "x" + scanned.layout().height();
         var nextData = new BlueprintData(
                 PrinterLayout.from(scanned.layout()),
-                Optional.of(new BlueprintData.Anchor(server.dimension().identifier(), scanned.origin(), Rotation.NONE)),
+                Optional.of(new BlueprintData.Anchor(server.dimension().location(), scanned.origin(), Rotation.NONE)),
                 label);
         stack.set(PrinterContent.BLUEPRINT_DATA.get(), nextData);
         server.playSound(null, pos, SoundEvents.UI_CARTOGRAPHY_TABLE_TAKE_RESULT, SoundSource.PLAYERS, 0.7f, 1.1f);
-        player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.blueprint_scanned",
-                scanned.layout().width(), scanned.layout().length(), scanned.layout().height()));
+        player.displayClientMessage(Component.translatable("gui.just_enough_oritech.blueprint_scanned",
+                scanned.layout().width(), scanned.layout().length(), scanned.layout().height()), true);
         return InteractionResult.SUCCESS;
     }
 
     @Override
-    public void appendHoverText(ItemStack stack, Item.TooltipContext context, TooltipDisplay display,
-                                Consumer<Component> lines, TooltipFlag flags) {
-        super.appendHoverText(stack, context, display, lines, flags);
+    public void appendHoverText(ItemStack stack, Item.TooltipContext context,
+                                List<Component> lines, TooltipFlag flags) {
+        super.appendHoverText(stack, context, lines, flags);
         var data = stack.get(PrinterContent.BLUEPRINT_DATA.get());
         if (data == null) {
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_empty").withStyle(ChatFormatting.GRAY));
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_scan_hint").withStyle(ChatFormatting.DARK_GRAY));
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_empty").withStyle(ChatFormatting.GRAY));
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_scan_hint").withStyle(ChatFormatting.DARK_GRAY));
             return;
         }
         var layout = data.layout();
         if (layout.isAccelerator()) {
-            lines.accept(Component.translatable("gui.just_enough_oritech.accel.blueprint_size",
+            lines.add(Component.translatable("gui.just_enough_oritech.accel.blueprint_size",
                     layout.width(), layout.length(), Stats.totalBlocks(layout)).withStyle(ChatFormatting.AQUA));
         } else {
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_size",
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_size",
                     layout.width(), layout.length(), layout.height(), layout.ports()).withStyle(ChatFormatting.AQUA));
         }
         if (data.anchor().isPresent()) {
             var anchor = data.anchor().get();
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_anchored",
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_anchored",
                     anchor.origin().getX(), anchor.origin().getY(), anchor.origin().getZ(),
                     BlueprintData.rotationDegrees(anchor.rotation())).withStyle(ChatFormatting.GREEN));
         } else {
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_unanchored").withStyle(ChatFormatting.YELLOW));
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_unanchored").withStyle(ChatFormatting.YELLOW));
         }
-        lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_hint").withStyle(ChatFormatting.GRAY));
-        lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_scan_hint").withStyle(ChatFormatting.DARK_GRAY));
-        if (flags.hasShiftDown()) {
+        lines.add(Component.translatable("gui.just_enough_oritech.blueprint_hint").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.translatable("gui.just_enough_oritech.blueprint_scan_hint").withStyle(ChatFormatting.DARK_GRAY));
+        if (net.neoforged.fml.loading.FMLEnvironment.dist.isClient() && net.minecraft.client.gui.screens.Screen.hasShiftDown()) {
             var supplier = clientStatsSupplier;
             Component stats = supplier != null ? supplier.apply(layout) : null;
             if (stats == null) {
                 stats = Component.translatable("gui.just_enough_oritech.blueprint_stats_blocks", Stats.totalBlocks(layout))
                         .withStyle(ChatFormatting.GOLD);
             }
-            lines.accept(stats);
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_use_hint").withStyle(ChatFormatting.GRAY));
+            lines.add(stats);
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_use_hint").withStyle(ChatFormatting.GRAY));
         } else {
-            lines.accept(Component.translatable("gui.just_enough_oritech.blueprint_shift_hint").withStyle(ChatFormatting.DARK_GRAY));
+            lines.add(Component.translatable("gui.just_enough_oritech.blueprint_shift_hint").withStyle(ChatFormatting.DARK_GRAY));
         }
     }
 

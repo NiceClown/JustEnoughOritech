@@ -1,6 +1,5 @@
 package com.justenoughoritech.client;
 
-import com.justenoughoritech.compat.jei.JEIPlugin;
 import com.justenoughoritech.printer.BlueprintData;
 import com.justenoughoritech.printer.PrinterContent;
 import com.justenoughoritech.printer.PrinterControlRequest;
@@ -9,10 +8,9 @@ import com.justenoughoritech.printer.PrinterMenu;
 import com.justenoughoritech.printer.PrinterReport;
 import com.justenoughoritech.sim.ReactorLayout;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -20,14 +18,14 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
-import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import static com.justenoughoritech.client.SimulatorWidget.tr;
 
-/** Oritech-styled 3D Reactor Printer screen with full placement controls, redstone/dismantle modes, and JEI lookup. */
+/** Oritech-styled 3D Reactor Printer screen with full placement controls, redstone/dismantle modes, and recipe lookup. */
 final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     private static final int MODEL_X = 186, MODEL_Y = 24, MODEL_W = 154, MODEL_H = 102;
     private static final int MATERIALS_X = MODEL_X, MATERIALS_Y = 178, MATERIALS_W = MODEL_W, ROWS = 6;
@@ -57,7 +55,9 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     PrinterScreen(PrinterMenu menu, Inventory inventory, Component title) {
-        super(menu, inventory, title, 348, 264);
+        super(menu, inventory, title);
+        imageWidth = 348;
+        imageHeight = 264;
     }
 
     @Override
@@ -145,12 +145,11 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     private static int stepSize() {
-        var mc = Minecraft.getInstance();
-        return mc.hasControlDown() ? 50 : mc.hasShiftDown() ? 10 : 1;
+        return Screen.hasControlDown() ? 50 : Screen.hasShiftDown() ? 10 : 1;
     }
 
     private static void sendControl(PrinterControlRequest req) {
-        ClientPacketDistributor.sendToServer(req);
+        PacketDistributor.sendToServer(req);
     }
 
     @Override
@@ -200,7 +199,13 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
+        renderTooltip(graphics, mouseX, mouseY);
+    }
+
+    @Override
+    protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
         OritechTheme.panel(graphics, leftPos, topPos, imageWidth, imageHeight);
         OritechTheme.headerBar(graphics, leftPos + 1, topPos + 1, imageWidth - 2, 19);
         graphics.fill(leftPos + 182, topPos + 21, leftPos + 183, topPos + imageHeight - 4, 0xFF8B8E94);
@@ -210,7 +215,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
         }
         if (!menu.getSlot(0).hasItem()) {
             var slot = menu.getSlot(0);
-            graphics.fakeItem(new ItemStack(PrinterContent.BLUEPRINT.get()), leftPos + slot.x, topPos + slot.y);
+            graphics.renderFakeItem(new ItemStack(PrinterContent.BLUEPRINT.get()), leftPos + slot.x, topPos + slot.y);
             graphics.fill(leftPos + slot.x, topPos + slot.y, leftPos + slot.x + 16, topPos + slot.y + 16, 0xA0252A30);
         }
 
@@ -219,7 +224,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     @Override
-    protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         var printer = menu.printer();
         String bpName = printer == null ? "" : printer.blueprintName();
         line(graphics, title, 8, 6, 170, OritechTheme.TEXT_LIGHT);
@@ -291,15 +296,15 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     @Override
-    protected void extractTooltip(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        super.extractTooltip(graphics, mouseX, mouseY);
+    protected void renderTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        super.renderTooltip(graphics, mouseX, mouseY);
         int x = mouseX - leftPos, y = mouseY - topPos;
         if (x >= HELP_X && x < HELP_X + HELP_SIZE && y >= HELP_Y && y < HELP_Y + HELP_SIZE) {
-            graphics.setComponentTooltipForNextFrame(font, PrinterContent.instructions(), mouseX, mouseY);
+            graphics.renderComponentTooltip(font, PrinterContent.instructions(), mouseX, mouseY);
             return;
         }
         if (x >= 9 && x < 27 && y >= 25 && y < 43 && !menu.getSlot(0).hasItem()) {
-            graphics.setTooltipForNextFrame(font, tr("printer_slot_tip"), mouseX, mouseY);
+            graphics.renderTooltip(font, tr("printer_slot_tip"), mouseX, mouseY);
             return;
         }
         if (x >= 9 && x < 179 && y >= 47 && y < 58 && menu.hasJob() && menu.totalPlacements() > 0) {
@@ -313,7 +318,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
                 int eta = PrinterControlRequest.etaSeconds(remaining, total);
                 list.add(tr("printer_eta", PrinterControlRequest.formatEta(eta), remaining).copy().withStyle(ChatFormatting.GRAY));
             }
-            graphics.setComponentTooltipForNextFrame(font, list, mouseX, mouseY);
+            graphics.renderComponentTooltip(font, list, mouseX, mouseY);
             return;
         }
         for (var tip : tips) {
@@ -321,26 +326,26 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
                 var list = new ArrayList<Component>();
                 list.add(tip.tip());
                 if (tip.stepHint()) list.add(tr("control.step"));
-                graphics.setComponentTooltipForNextFrame(font, list, mouseX, mouseY);
+                graphics.renderComponentTooltip(font, list, mouseX, mouseY);
                 return;
             }
         }
         int hoveredRow = hoveredMissingRow(mouseX, mouseY);
         if (hoveredRow >= 0) {
             var entry = missing().get(offset + hoveredRow);
-            var itemName = new ItemStack(BuiltInRegistries.ITEM.getValue(entry.item())).getHoverName();
-            graphics.setComponentTooltipForNextFrame(font, List.of(
+            var itemName = new ItemStack(BuiltInRegistries.ITEM.get(entry.item())).getHoverName();
+            graphics.renderComponentTooltip(font, List.of(
                     itemName,
                     tr("printer_jei_lookup").copy().withStyle(net.minecraft.ChatFormatting.GOLD)
             ), mouseX, mouseY);
             return;
         }
         if (!rotating && overModel(mouseX, mouseY) && previewLayout != null) {
-            graphics.setTooltipForNextFrame(font, tr("printer_model_drag"), mouseX, mouseY);
+            graphics.renderTooltip(font, tr("printer_model_drag"), mouseX, mouseY);
         }
     }
 
-    private void drawModel(GuiGraphicsExtractor graphics, PrinterEntity printer) {
+    private void drawModel(GuiGraphics graphics, PrinterEntity printer) {
         OritechTheme.inset(graphics, MODEL_X, MODEL_Y, MODEL_W, MODEL_H);
         var layout = printer == null ? null : printer.layout();
         if (layout == null) {
@@ -369,7 +374,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
         line(graphics, badge, MODEL_X + 4, MODEL_Y + MODEL_H - 11, MODEL_W - 8, OritechTheme.CYAN_BRIGHT);
     }
 
-    private void drawPositionAndReport(GuiGraphicsExtractor graphics, PrinterEntity printer, int mouseX, int mouseY) {
+    private void drawPositionAndReport(GuiGraphics graphics, PrinterEntity printer, int mouseX, int mouseY) {
         var anchor = printer.anchor();
         if (anchor != null) {
             line(graphics, tr("printer_origin", anchor.getX(), anchor.getY(), anchor.getZ()),
@@ -426,7 +431,7 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
             }
             String count = Integer.toString(entry.count());
             int countX = MATERIALS_X + MATERIALS_W - 10 - font.width(count);
-            line(graphics, new ItemStack(BuiltInRegistries.ITEM.getValue(entry.item())).getHoverName(),
+            line(graphics, new ItemStack(BuiltInRegistries.ITEM.get(entry.item())).getHoverName(),
                     MATERIALS_X + 4, y + 1, countX - (MATERIALS_X + 7),
                     row == hoveredRow ? OritechTheme.ORANGE_BRIGHT : OritechTheme.TEXT_LIGHT);
             line(graphics, Component.literal(count), countX, y + 1, font.width(count), OritechTheme.STATUS_ALERT);
@@ -479,54 +484,53 @@ final class PrinterScreen extends AbstractContainerScreen<PrinterMenu> {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double x = event.x(), y = event.y();
+    public boolean mouseClicked(double x, double y, int button) {
         if (previewLayout != null && overModel(x, y)) {
-            if (event.button() == 0) {
+            if (button == 0) {
                 rotating = true;
                 return true;
             }
-            if (event.button() == 1) {
+            if (button == 1) {
                 orientation.set(AssemblyPreview.defaultOrientation());
                 zoom = 1.0f;
                 return true;
             }
         }
         int max = Math.max(0, missing().size() - ROWS);
-        if (event.button() == 0 && max > 0 && overMaterials(x, y) && x >= leftPos + MATERIALS_X + MATERIALS_W - 7) {
+        if (button == 0 && max > 0 && overMaterials(x, y) && x >= leftPos + MATERIALS_X + MATERIALS_W - 7) {
             offset = Math.clamp((int) Math.round((y - topPos - MATERIALS_Y - 2) * max / (ROWS * 12 - 1)), 0, max);
             return true;
         }
-        if (event.button() == 0 && menu.operationMode() == PrinterControlRequest.OperationMode.BUILD && !menu.creativeJob()) {
+        if (button == 0 && menu.operationMode() == PrinterControlRequest.OperationMode.BUILD && !menu.creativeJob()) {
             int row = hoveredMissingRow(x, y);
             if (row >= 0) {
-                var item = BuiltInRegistries.ITEM.getValue(missing().get(offset + row).item());
-                JEIPlugin.showRecipe(new ItemStack(item));
+                var item = BuiltInRegistries.ITEM.get(missing().get(offset + row).item());
+                RecipeViewer.showRecipe(new ItemStack(item));
                 return true;
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(x, y, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (rotating && event.button() == 0) {
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (rotating && button == 0) {
             AssemblyPreview.orbit(orientation, dx, dy);
             return true;
         }
-        return super.mouseDragged(event, dx, dy);
+        return super.mouseDragged(x, y, button, dx, dy);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (rotating && event.button() == 0) {
+    public boolean mouseReleased(double x, double y, int button) {
+        if (rotating && button == 0) {
             rotating = false;
             return true;
         }
-        return super.mouseReleased(event);
+        return super.mouseReleased(x, y, button);
     }
 
-    private void line(GuiGraphicsExtractor graphics, Component label, int x, int y, int width, int color) {
+    private void line(GuiGraphics graphics, Component label, int x, int y, int width, int color) {
         textViewport.line(graphics, font, label, x, y, width, color, false);
     }
 }

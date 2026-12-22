@@ -8,7 +8,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -17,7 +16,6 @@ import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 import java.util.function.Supplier;
-import java.util.function.Consumer;
 import java.util.List;
 
 public final class PrinterContent {
@@ -33,11 +31,11 @@ public final class PrinterContent {
                     .build());
     public static final net.neoforged.neoforge.registries.DeferredBlock<PrinterBlock> PRINTER =
             BLOCKS.registerBlock("reactor_printer",PrinterBlock::new,
-                    props -> props.strength(4f));
+                    net.minecraft.world.level.block.state.BlockBehaviour.Properties.of().strength(4f));
     public static final DeferredItem<ReactorBlueprintItem> BLUEPRINT =
             ITEMS.registerItem("reactor_blueprint", props -> new ReactorBlueprintItem(props.stacksTo(1)));
     public static final Supplier<BlockEntityType<PrinterEntity>> ENTITY =
-            ENTITIES.register("reactor_printer",() -> new BlockEntityType<>(PrinterEntity::new,PRINTER.get()));
+            ENTITIES.register("reactor_printer",() -> BlockEntityType.Builder.of(PrinterEntity::new, PRINTER.get()).build(null));
     public static final Supplier<MenuType<PrinterMenu>> MENU =
             MENUS.register("reactor_printer",() -> new MenuType<>(
                     (net.neoforged.neoforge.network.IContainerFactory<PrinterMenu>)(id,inventory,buf) ->
@@ -60,11 +58,11 @@ public final class PrinterContent {
     }
 
     public static void register(IEventBus bus) {
-        ITEMS.registerItem("reactor_printer",props -> new BlockItem(PRINTER.get(),props.useBlockDescriptionPrefix()) {
-            @Override public void appendHoverText(ItemStack stack,Item.TooltipContext context,TooltipDisplay display,
-                                                  Consumer<Component> lines,TooltipFlag flags) {
-                super.appendHoverText(stack,context,display,lines,flags);
-                instructions().forEach(line -> lines.accept(line.copy().withStyle(net.minecraft.ChatFormatting.GRAY)));
+        ITEMS.registerItem("reactor_printer",props -> new BlockItem(PRINTER.get(),props) {
+            @Override public void appendHoverText(ItemStack stack,Item.TooltipContext context,
+                                                  List<Component> lines,TooltipFlag flags) {
+                super.appendHoverText(stack,context,lines,flags);
+                instructions().forEach(line -> lines.add(line.copy().withStyle(net.minecraft.ChatFormatting.GRAY)));
             }
         });
         bus.addListener((net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent event) -> {

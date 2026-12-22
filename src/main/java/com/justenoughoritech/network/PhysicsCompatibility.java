@@ -1,40 +1,15 @@
 package com.justenoughoritech.network;
 
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
+
+import java.io.IOException;
 import java.io.InputStream;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassModel;
-import java.lang.classfile.CodeElement;
-import java.lang.classfile.CodeModel;
-import java.lang.classfile.Instruction;
-import java.lang.classfile.Label;
-import java.lang.classfile.MethodModel;
-import java.lang.classfile.instruction.BranchInstruction;
-import java.lang.classfile.instruction.CharacterRange;
-import java.lang.classfile.instruction.ConstantInstruction;
-import java.lang.classfile.instruction.ConvertInstruction;
-import java.lang.classfile.instruction.DiscontinuedInstruction;
-import java.lang.classfile.instruction.ExceptionCatch;
-import java.lang.classfile.instruction.FieldInstruction;
-import java.lang.classfile.instruction.IncrementInstruction;
-import java.lang.classfile.instruction.InvokeDynamicInstruction;
-import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.classfile.instruction.LabelTarget;
-import java.lang.classfile.instruction.LineNumber;
-import java.lang.classfile.instruction.LoadInstruction;
-import java.lang.classfile.instruction.LocalVariable;
-import java.lang.classfile.instruction.LocalVariableType;
-import java.lang.classfile.instruction.LookupSwitchInstruction;
-import java.lang.classfile.instruction.NewMultiArrayInstruction;
-import java.lang.classfile.instruction.NewObjectInstruction;
-import java.lang.classfile.instruction.NewPrimitiveArrayInstruction;
-import java.lang.classfile.instruction.NewReferenceArrayInstruction;
-import java.lang.classfile.instruction.StoreInstruction;
-import java.lang.classfile.instruction.TableSwitchInstruction;
-import java.lang.classfile.instruction.TypeCheckInstruction;
-import java.lang.reflect.AccessFlag;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
+import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -44,10 +19,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Verifies Oritech reactor and particle accelerator physics via normalized Java 25 {@link ClassFile}
- * method-level SHA-256 fingerprinting. Ignores non-physics methods (init, GUI, sounds, NBT), constant-pool
- * indices, line numbers, local variable debug tables, and StackMapTable frames so unrelated Oritech
- * bugfixes never trigger false incompatibilities.
+ * Verifies reactor and accelerator physics using normalized SHA-256 fingerprints.
+ * Only selected methods contribute, so unrelated edits, debug tables, frame data
+ * and constant-pool reordering do not invalidate known physics.
  */
 public final class PhysicsCompatibility {
     public enum Status { VERIFIED, UNVERIFIED_HASH, MISSING_API }
@@ -58,72 +32,65 @@ public final class PhysicsCompatibility {
         }
     }
 
-    static final String CONTROLLER_CLASS = "rearth.oritech.block.entity.reactor.NuclearReactorControllerBlockEntity";
+    static final String CONTROLLER_CLASS = "rearth.oritech.block.entity.reactor.ReactorControllerBlockEntity";
     static final String ACCELERATOR_LOGIC_CLASS = "rearth.oritech.block.entity.accelerator.AcceleratorParticleLogic";
-    static final String CONTROLLER_ENTRY = "rearth/oritech/block/entity/reactor/NuclearReactorControllerBlockEntity.class";
+    static final String CONTROLLER_ENTRY = "rearth/oritech/block/entity/reactor/ReactorControllerBlockEntity.class";
 
     private static final String FUEL_PORT_ENTRY = "rearth/oritech/block/entity/reactor/ReactorFuelPortEntity.class";
-    private static final String COOLANT_PORT_ENTRY = "rearth/oritech/block/entity/reactor/ReactorCoolantAbsorberPortEntity.class";
+    private static final String COOLANT_PORT_ENTRY = "rearth/oritech/block/entity/reactor/ReactorAbsorberPortEntity.class";
     private static final String ROD_BLOCK_ENTRY = "rearth/oritech/block/blocks/reactor/ReactorRodBlock.class";
     private static final String ABSORBER_BLOCK_ENTRY = "rearth/oritech/block/blocks/reactor/ReactorAbsorberBlock.class";
     private static final String VENT_BLOCK_ENTRY = "rearth/oritech/block/blocks/reactor/ReactorHeatVentBlock.class";
 
     private static final String ACCEL_LOGIC_ENTRY = "rearth/oritech/block/entity/accelerator/AcceleratorParticleLogic.class";
-    private static final String ACCEL_ENTITY_ENTRY = "rearth/oritech/block/entity/accelerator/ParticleAcceleratorBlockEntity.class";
+    private static final String ACCEL_ENTITY_ENTRY = "rearth/oritech/block/entity/accelerator/AcceleratorControllerBlockEntity.class";
     private static final String ACCEL_SENSOR_ENTRY = "rearth/oritech/block/entity/accelerator/AcceleratorSensorBlockEntity.class";
-    private static final String TACHYON_ENTITY_ENTRY = "rearth/oritech/block/entity/accelerator/TachyonAbsorberBlockEntity.class";
+    private static final String TACHYON_ENTITY_ENTRY = "rearth/oritech/block/entity/accelerator/ParticleCollectorBlockEntity.class";
     private static final String ACCEL_RING_ENTRY = "rearth/oritech/block/blocks/accelerator/AcceleratorRingBlock.class";
 
-    /** Reactor physics method targets (identical across Oritech 2.0.0 exp12–exp17). */
+    /** Normalized method hashes from Oritech NeoForge 1.21.1-1.2.13. */
     static final List<MethodTarget> REACTOR_TARGETS = List.of(
-            target(CONTROLLER_ENTRY, "serverTick", Set.of("46037f7913375b0a90730b66ca72aceaf334784fd6d3bb4ad8d1948c443117cc")),
-            target(CONTROLLER_ENTRY, "isDisabled", Set.of("39e68452fe71fda7556c0e475aa98bb20a0eeb15502cc5779d3304aa3f738499")),
-            target(CONTROLLER_ENTRY, "disableReactor", Set.of("32f0bd09c2e720dde69cab31b9bcdd28fee35d95ae81516047840c86e7c3b2b1")),
-            target(CONTROLLER_ENTRY, "outputEnergy", Set.of("57ee5ef32cdc18e346f9b07dd05722bbb9b30cba3a7194dce61e2cd44595ddcf")),
-            target(CONTROLLER_ENTRY, "expandWall", Set.of("3a5f1aa0b01eb77fa1f2a6ad9f6dc03db802850e40d63d26f6540a6a009b4f37")),
-            target(FUEL_PORT_ENTRY, "tryConsumeFuel", Set.of("dc7249f17cc776899dabe50b6e006db58c3f24beb5607eefc355128e8f5e74a8")),
-            target(COOLANT_PORT_ENTRY, "getAvailableFuel", Set.of("ff076e1605a4464d971b71c87f38f25bc8ca687d69969de34c8fdd9b368275db")),
-            target(COOLANT_PORT_ENTRY, "consumeFuel", Set.of("96e5a3ac0a72b45d56591afa2d845d8cdb9e595625af0235b92c0a1353bd9217")),
-            target(ROD_BLOCK_ENTRY, "getRodCount", Set.of("33c118f4edd68ea5b7add515bcec6971b69f1544e64da44643e79d7a5c08f7a6")),
-            target(ROD_BLOCK_ENTRY, "getInternalPulseCount", Set.of("6719d7d0180cb7c790dab9b92c287fc21828709fc7b88709c174f5c246855f9f")),
-            target(ROD_BLOCK_ENTRY, "requiredStackCeiling", Set.of("a5c98ce9feab010af227171434fa17965aa5f952432438993df3d52e5098927a")),
-            target(ABSORBER_BLOCK_ENTRY, "requiredStackCeiling", Set.of("c9aa7ff4f0cf8ef272a7481e240f1a5b61699044836adca8cbe41d907935115e")),
-            target(VENT_BLOCK_ENTRY, "validForWalls", Set.of("66ad90aeef93adc9069f5dd4d328adc4227146248eb54cc8b3688f5fc0c8f6b3"))
+            target(CONTROLLER_ENTRY, "serverTick", "88d6c7586a11cd8548f0f7d649f99799ec0df020d61aa37b76f7aced3ce4a5ec"),
+            target(CONTROLLER_ENTRY, "isDisabled", "071fc8b3924209f1df9f92caa6bfe83625a9338b630a0222d8514a67fd365925"),
+            target(CONTROLLER_ENTRY, "disableReactor", "a737619d3c0d7305c4dfd99df9952eb2922d60d625d0b9d8b7038200999e41e2"),
+            target(CONTROLLER_ENTRY, "outputEnergy", "4fc084cacf5db081938ad1ffaa6c93f29b812fe0fdf8e149c88e204f8b12cdd4"),
+            target(CONTROLLER_ENTRY, "expandWall", "faa3113b08299f682680df7066e99704647ac39d71d0d9120b40c920fcac153a"),
+            target(FUEL_PORT_ENTRY, "tryConsumeFuel", "24e2bf3e9c3dfd7677a50d624c2d10a6abcaf77579347d4d6b2705f7a2d3f675"),
+            target(COOLANT_PORT_ENTRY, "getAvailableFuel", "36c01e029f211fec75ccb00bd4ec6ebe065097253adbfdcc530edb056028ec14"),
+            target(COOLANT_PORT_ENTRY, "consumeFuel", "728d2c1186e8a64aa63a494b98e1858e2c51cda419f9499915ab70240e5408bc"),
+            target(ROD_BLOCK_ENTRY, "getRodCount", "dfd56fc418be8d8c6c09b1699bb243effc394e4d5061983bd3f9ba46ccb9197b"),
+            target(ROD_BLOCK_ENTRY, "getInternalPulseCount", "00145a43410ab8c91a66330fe83c05ebc4fa74a8f7b870f2fc040b5e285ace3a"),
+            target(ROD_BLOCK_ENTRY, "requiredStackCeiling", "131de26db3ef149fcc80ed51e3fd4cf974ffa7f5bb638f34c51460cf201640a7"),
+            target(ABSORBER_BLOCK_ENTRY, "requiredStackCeiling", "6a4860058b2fdb2f3f4962a4edcc42c15841d7601274dbb309ec0e1f449ff7c8"),
+            target(VENT_BLOCK_ENTRY, "validForWalls", "23e490c3d5a6ddd3a85ee20f3bcf63aefef415b96e31347c12eeb3a5bdad808a")
     );
 
-    /** Particle Accelerator physics method targets (supports both exp12–16 and exp17+ bend formulas). */
     static final List<MethodTarget> ACCELERATOR_TARGETS = List.of(
-            target(ACCEL_LOGIC_ENTRY, "update", Set.of("d1903dfcc79abf0d4f77f78b9ae07762a1cdbb2e005915a79cd7d271f7b58ce6")),
-            target(ACCEL_LOGIC_ENTRY, "calculateCollision", Set.of("feca20f461072dd596fdbb956ef2d1103913909bd100528c37ae168f23593ce0")),
-            target(ACCEL_LOGIC_ENTRY, "updateParticleCollision", Set.of("3fd5a2eee83ddcb90065b8e802799a0f5058f7f1a490b426944a90621fea02bc")),
-            target(ACCEL_LOGIC_ENTRY, "getGateExitDirection", Set.of("e530c08620dc01434ea407d6a7580bba2fa18511122dfdb8a8cb81dcf95818c4")),
-            target(ACCEL_LOGIC_ENTRY, "getMaxGateDist", Set.of("c755fef8a8e360afd49652ccbdf752600f79c5c57b68200b7554053b70248ca1")),
-            target(ACCEL_LOGIC_ENTRY, "getRequiredBendDist", Set.of("bfb0383315abb6c5a944a6fe042bb32131fcbe425c74c161d6b7fd1984b8fa48")),
-            target(ACCEL_LOGIC_ENTRY, "getParticleBendDist", Set.of(
-                    "3772c8981b285d58c297dba5be895f65fbaa04a87b03fd7ca0f48cb7fd9e7ddf", // exp12-16: a + b
-                    "9881da9355c9625628a09e0219f52edf757e4da189e2f18c1f60dbe34f5c21c8"  // exp17+: 3*min(a,b)+max(a,b)
-            )),
-            target(ACCEL_LOGIC_ENTRY, "findNextGate", Set.of("97a4150ef158326349b23edf3e965589ab82ca40d7340194cea339e0113cb4f3")),
-            target(ACCEL_ENTITY_ENTRY, "tick", Set.of("624b26336449aeb6756997441ae8ef113eea1c2918692ade7bbb0defce3bfc96")),
-            target(ACCEL_ENTITY_ENTRY, "injectParticle", Set.of("aa9f29a9191844884fef05df4054b9bae50f89066b12039b788b26e7a33bbfb9")),
-            target(ACCEL_ENTITY_ENTRY, "onParticleCollided", Set.of("9bcb4a3f7d998667a65a2ad4c84d422e6509604deae397423e3c41132da87299")),
-            target(ACCEL_ENTITY_ENTRY, "createCollisionParticles", Set.of("3eaa689200ef375f3a107ac7269798502a50655020bb1a9900ca7d6b61ab68ec")),
-            target(ACCEL_ENTITY_ENTRY, "tryCraftResult", Set.of("656572ab7033fdf83ad9805df7a4485bca7b129155f15cdbe02ecc046f87469d")),
-            target(ACCEL_ENTITY_ENTRY, "handleParticleBlockCollision", Set.of(
-                    "5be77c508a1f4c3ab54fc9d483a5895fb6b3c894fb9034773d87e1e0fe916169", // exp12-16
-                    "8223914b88057139693acdd311644ae3f5f1601ea433149d3a524be36718d460"  // exp17+
-            )),
-            target(ACCEL_ENTITY_ENTRY, "handleParticleMotorInteraction", Set.of("6dcbb803b1e0cedff9ad9f9c6dca75a89261924bb0677ec42822a79f01097810")),
-            target(ACCEL_SENSOR_ENTRY, "measureParticle", Set.of("f843fb9b701d0099b3c3a0a79adc992895833b44e041dc9f06f9fd28698ff431")),
-            target(ACCEL_SENSOR_ENTRY, "getComparatorOutput", Set.of("7d5212cd4af77ce1177269dcec4f2ec2cff94914ab90ff0ed188dcff378ebd87")),
-            target(TACHYON_ENTITY_ENTRY, "onParticleCollided", Set.of("8ffbb1dbe9d6265e0463519ff89d9971bc5c56a713558cfcf40ec607688e5ab7")),
-            target(ACCEL_RING_ENTRY, "neighborChanged", Set.of("ab6c8d4924910f7f6f967251cb060ba260663428c74181232d6626cfd373cec1"))
+            target(ACCEL_LOGIC_ENTRY, "update", "090216f3aa23aa988e4a88897e8e6cc779185b052dcda7718faebe3464eb2b3b"),
+            target(ACCEL_LOGIC_ENTRY, "calculateCollision", "8cef4dbd0eff0dff2c28b2d876c19dd9f99bf34c67f8ab8c9ec135475de03645"),
+            target(ACCEL_LOGIC_ENTRY, "updateParticleCollision", "8c61771f4f04bbd985166f7cf121a85e91457eefddf4ecd18ad5199dd91defd1"),
+            target(ACCEL_LOGIC_ENTRY, "getGateExitDirection", "12557289b52a377f129096cc22e2f39bd12e7a81d33afeb46d9d47c3f9f27fb6"),
+            target(ACCEL_LOGIC_ENTRY, "getMaxGateDist", "1716b913f04df9c0ed0d78396e638caef25bdb59f502abe01d83d7a359e1d54a"),
+            target(ACCEL_LOGIC_ENTRY, "getRequiredBendDist", "e05106ce59f99c376d10573e70b51b1810b8f929f7b12dfcf8a5ee5d60aaa1ac"),
+            target(ACCEL_LOGIC_ENTRY, "getParticleBendDist", "3b05ce58f93c037f4e8c7403b749d3e471b901c8bff085ef7043c08e893b3be3"),
+            target(ACCEL_LOGIC_ENTRY, "findNextGate", "cd98063d060ed5b2e23874efeb1ab34299f11a02e693df54a427b754fd099fef"),
+            target(ACCEL_ENTITY_ENTRY, "tick", "11b3e039e03ad9ca924050e6f09563f78d3912d9bdba2f3f097715daf6fd276f"),
+            target(ACCEL_ENTITY_ENTRY, "injectParticle", "6e4b876dcbbc1f2192e1710d69c7ed1a4ca1e5aa054ac26b758e8aa09ab4d5f7"),
+            target(ACCEL_ENTITY_ENTRY, "onParticleCollided", "94af2fbd6c0b94b2d619f8ca9889bf5a54fbbe5f15cb560b303cd3406a5dc571"),
+            target(ACCEL_ENTITY_ENTRY, "createCollisionParticles", "c2f2aa0d1cfe893cc557d33466d32bc1a41596eb8cdbdab65e2c3f4cb57c6d81"),
+            target(ACCEL_ENTITY_ENTRY, "tryCraftResult", "a5d3cfc4dbb6b17763b662950236e864122ccfa1ab68acccc510bf64dd5cdba0"),
+            target(ACCEL_ENTITY_ENTRY, "handleParticleBlockCollision", "706b1920730c86744906d06306d3dca1a192d49a83df08935ac54f9e6af0c7de"),
+            target(ACCEL_ENTITY_ENTRY, "handleParticleMotorInteraction", "925ebf0011dd59b691184597926e42e02f45908ce844dd91afaaf9138e444c9d"),
+            target(ACCEL_SENSOR_ENTRY, "measureParticle", "a64f604db9c1965002bda078ea3dc2f26dd6fa8bd9b96be9d108ab64fcd9bb28"),
+            target(ACCEL_SENSOR_ENTRY, "getComparatorOutput", "a75b680649fb50e5b228b8b40e89f89a9021dbfe3a851d8bf1e2e864804123f9"),
+            target(TACHYON_ENTITY_ENTRY, "onParticleCollided", "31c69a9ee9ca6423dbd97f8c7eca7a028a88d8c921a768387e5f3ef304449cd2"),
+            target(ACCEL_RING_ENTRY, "neighborChanged", "f34662b838a81cc609983f80539f7ef75a416d58e39cc7ac8033f13723e21e34")
     );
 
     private PhysicsCompatibility() {}
 
-    private static MethodTarget target(String classEntry, String methodName, Set<String> hashes) {
-        return new MethodTarget(classEntry, methodName, hashes);
+    private static MethodTarget target(String classEntry, String methodName, String hash) {
+        return new MethodTarget(classEntry, methodName, Set.of(hash));
     }
 
     static List<MethodTarget> reactorTargets() { return REACTOR_TARGETS; }
@@ -151,20 +118,12 @@ public final class PhysicsCompatibility {
         }
     }
 
-    public static boolean matchesExp12() {
-        return checkReactor() == Status.VERIFIED;
-    }
-
     public static boolean matchesReactorPhysics() {
         return checkReactor() == Status.VERIFIED;
     }
 
     public static boolean matchesAcceleratorPhysics() {
         return checkAccelerator() == Status.VERIFIED;
-    }
-
-    static boolean matchesExp12(ClassLoader loader) {
-        return checkTargets(loader, REACTOR_TARGETS) == Status.VERIFIED;
     }
 
     static Status checkReactor(ClassLoader loader) {
@@ -177,142 +136,48 @@ public final class PhysicsCompatibility {
 
     static Status checkTargets(ClassLoader loader, List<MethodTarget> targets) {
         if (loader == null || targets == null || targets.isEmpty()) return Status.MISSING_API;
-        try {
-            var parsedCache = new HashMap<String, ClassModel>();
-            boolean hashMismatch = false;
-            for (MethodTarget target : targets) {
-                ClassModel model = parsedCache.get(target.classEntry());
-                if (model == null) {
-                    try (InputStream stream = loader.getResourceAsStream(target.classEntry())) {
-                        if (stream == null) return Status.MISSING_API;
-                        model = ClassFile.of().parse(stream.readAllBytes());
-                        parsedCache.put(target.classEntry(), model);
-                    }
-                }
-                String actual = hashNormalizedMethods(model, target.methodName());
-                if (actual == null) return Status.MISSING_API;
-                if (target.acceptedHashes().isEmpty() || !target.acceptedHashes().contains(actual)) {
-                    hashMismatch = true;
-                }
-            }
-            return hashMismatch ? Status.UNVERIFIED_HASH : Status.VERIFIED;
-        } catch (Exception | LinkageError exception) {
-            return Status.MISSING_API;
+        var hashes = computeTargetHashes(loader, targets);
+        boolean hashMismatch = false;
+        for (MethodTarget target : targets) {
+            String actual = hashes.get(target.classEntry() + "#" + target.methodName());
+            if (actual == null) return Status.MISSING_API;
+            if (!target.acceptedHashes().contains(actual)) hashMismatch = true;
         }
+        return hashMismatch ? Status.UNVERIFIED_HASH : Status.VERIFIED;
+    }
+
+    static ClassNode parseClass(InputStream stream) throws IOException {
+        var node = new ClassNode();
+        new ClassReader(stream).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return node;
     }
 
     /**
-     * Computes a deterministic SHA-256 fingerprint over all overloads of {@code methodName} in {@code model},
-     * normalized symbolically so constant-pool indices, line numbers, local variable debug info, and stack maps
-     * do not affect the hash. Returns {@code null} if no method with {@code methodName} exists in the class.
+     * Re-emit just the selected overloads into a fresh constant pool in descriptor order.
+     * ASM resolves symbolic references, jump offsets and bootstrap arguments. The resulting
+     * bytes are only hash input, so omit annotations, stack maps and derived stack sizes.
      */
-    static String hashNormalizedMethods(ClassModel model, String methodName) {
-        List<MethodModel> matching = new ArrayList<>();
-        for (MethodModel method : model.methods()) {
-            if (method.methodName().stringValue().equals(methodName)) {
-                matching.add(method);
-            }
+    static String hashNormalizedMethods(ClassNode model, String methodName) {
+        var methods = model.methods.stream().filter(m -> methodName.equals(m.name))
+                .sorted(Comparator.comparing(m -> m.desc)).toList();
+        if (methods.isEmpty()) return null;
+
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "Physics", null, "java/lang/Object", null);
+        for (MethodNode method : methods) {
+            var out = writer.visitMethod(method.access & Opcodes.ACC_STATIC, method.name, method.desc, null, null);
+            out.visitCode();
+            for (var handler : method.tryCatchBlocks) handler.accept(out);
+            method.instructions.accept(out);
+            out.visitMaxs(0, 0);
+            out.visitEnd();
         }
-        if (matching.isEmpty()) return null;
-        matching.sort(Comparator.comparing(m -> m.methodTypeSymbol().descriptorString()));
+        writer.visitEnd();
         try {
-            MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            for (MethodModel method : matching) {
-                feed(sha, "M:" + method.methodName().stringValue()
-                        + ":" + method.methodTypeSymbol().descriptorString()
-                        + ":static=" + method.flags().has(AccessFlag.STATIC));
-                var codeOpt = method.code();
-                if (codeOpt.isPresent()) {
-                    hashCodeModel(sha, codeOpt.get());
-                } else {
-                    feed(sha, "NO_CODE");
-                }
-            }
-            return HexFormat.of().formatHex(sha.digest());
-        } catch (Exception e) {
-            throw new IllegalStateException("Could not hash normalized method " + methodName, e);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(writer.toByteArray()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
-    }
-
-    private static void hashCodeModel(MessageDigest sha, CodeModel code) {
-        var labelIds = new HashMap<Label, Integer>();
-        for (CodeElement element : code.elementList()) {
-            switch (element) {
-                case LineNumber ignored -> {}
-                case LocalVariable ignored -> {}
-                case LocalVariableType ignored -> {}
-                case CharacterRange ignored -> {}
-                case LabelTarget target -> feed(sha, "L:" + labelId(labelIds, target.label()));
-                case ExceptionCatch ec -> feed(sha, "EX:"
-                        + (ec.catchType().isPresent() ? ec.catchType().get().asInternalName() : "*")
-                        + ":" + labelId(labelIds, ec.tryStart())
-                        + ":" + labelId(labelIds, ec.tryEnd())
-                        + ":" + labelId(labelIds, ec.handler()));
-                case FieldInstruction fi -> feed(sha, fi.opcode().name() + ":"
-                        + fi.owner().asInternalName() + "." + fi.name().stringValue()
-                        + ":" + fi.type().stringValue());
-                case InvokeInstruction ii -> feed(sha, ii.opcode().name() + ":"
-                        + ii.owner().asInternalName() + "." + ii.name().stringValue()
-                        + ii.type().stringValue() + ":if=" + ii.isInterface());
-                case InvokeDynamicInstruction idi -> {
-                    var bsm = idi.bootstrapMethod();
-                    StringBuilder sb = new StringBuilder();
-                    sb.append(idi.opcode().name()).append(':')
-                            .append(idi.name().stringValue()).append(':')
-                            .append(idi.type().stringValue()).append(':')
-                            .append(bsm.kind()).append(':')
-                            .append(bsm.owner().descriptorString()).append('.')
-                            .append(bsm.methodName()).append(bsm.invocationType().descriptorString());
-                    for (var arg : idi.bootstrapArgs()) {
-                        sb.append('|').append(arg.toString());
-                    }
-                    feed(sha, sb.toString());
-                }
-                case BranchInstruction bi -> feed(sha, bi.opcode().name() + "->" + labelId(labelIds, bi.target()));
-                case LookupSwitchInstruction lsi -> {
-                    StringBuilder sb = new StringBuilder("LSW:def=").append(labelId(labelIds, lsi.defaultTarget()));
-                    for (var c : lsi.cases()) {
-                        sb.append('|').append(c.caseValue()).append("->").append(labelId(labelIds, c.target()));
-                    }
-                    feed(sha, sb.toString());
-                }
-                case TableSwitchInstruction tsi -> {
-                    StringBuilder sb = new StringBuilder("TSW:")
-                            .append(tsi.lowValue()).append("..").append(tsi.highValue())
-                            .append(":def=").append(labelId(labelIds, tsi.defaultTarget()));
-                    for (var c : tsi.cases()) {
-                        sb.append('|').append(c.caseValue()).append("->").append(labelId(labelIds, c.target()));
-                    }
-                    feed(sha, sb.toString());
-                }
-                case ConstantInstruction ci -> {
-                    Object val = ci.constantValue();
-                    feed(sha, "CONST:" + (val == null ? "null" : val.getClass().getName() + "=" + val));
-                }
-                case TypeCheckInstruction tci -> feed(sha, tci.opcode().name() + ":" + tci.type().asInternalName());
-                case NewObjectInstruction noi -> feed(sha, "NEW:" + noi.className().asInternalName());
-                case NewReferenceArrayInstruction nrai -> feed(sha, "NEWARR:" + nrai.componentType().asInternalName());
-                case NewPrimitiveArrayInstruction npai -> feed(sha, "NEWPARR:" + npai.typeKind().name());
-                case NewMultiArrayInstruction nmai -> feed(sha, "NEWMARR:" + nmai.arrayType().asInternalName() + ":" + nmai.dimensions());
-                case IncrementInstruction inc -> feed(sha, "IINC:" + inc.slot() + ":" + inc.constant());
-                case LoadInstruction li -> feed(sha, "LD:" + li.typeKind().name() + ":" + li.slot());
-                case StoreInstruction si -> feed(sha, "ST:" + si.typeKind().name() + ":" + si.slot());
-                case ConvertInstruction conv -> feed(sha, "CVT:" + conv.fromType().name() + "->" + conv.toType().name());
-                case DiscontinuedInstruction.JsrInstruction jsr -> feed(sha, "JSR->" + labelId(labelIds, jsr.target()));
-                case DiscontinuedInstruction.RetInstruction ret -> feed(sha, "RET:" + ret.slot());
-                case Instruction ins -> feed(sha, "OP:" + ins.opcode().name());
-                default -> {}
-            }
-        }
-    }
-
-    private static int labelId(Map<Label, Integer> map, Label label) {
-        return map.computeIfAbsent(label, ignored -> map.size());
-    }
-
-    private static void feed(MessageDigest sha, String token) {
-        sha.update(token.getBytes(StandardCharsets.UTF_8));
-        sha.update((byte) '\n');
     }
 
     static ClassLoader resolveControllerLoader(ClassLoader primary, ClassLoader fallback) throws ClassNotFoundException {
@@ -334,23 +199,23 @@ public final class PhysicsCompatibility {
     /** Utility used by build/test tooling to inspect normalized method hashes for a given classloader. */
     static Map<String, String> computeTargetHashes(ClassLoader loader, List<MethodTarget> targets) {
         var out = new LinkedHashMap<String, String>();
-        var parsedCache = new HashMap<String, ClassModel>();
+        var parsedCache = new HashMap<String, ClassNode>();
         for (MethodTarget target : targets) {
             String key = target.classEntry() + "#" + target.methodName();
             try {
-                ClassModel model = parsedCache.get(target.classEntry());
+                ClassNode model = parsedCache.get(target.classEntry());
                 if (model == null) {
                     try (InputStream stream = loader.getResourceAsStream(target.classEntry())) {
                         if (stream == null) {
                             out.put(key, null);
                             continue;
                         }
-                        model = ClassFile.of().parse(stream.readAllBytes());
+                        model = parseClass(stream);
                         parsedCache.put(target.classEntry(), model);
                     }
                 }
                 out.put(key, hashNormalizedMethods(model, target.methodName()));
-            } catch (Exception e) {
+            } catch (Exception | LinkageError e) {
                 out.put(key, null);
             }
         }

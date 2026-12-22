@@ -1,7 +1,7 @@
 package com.justenoughoritech.client;
 
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 import java.util.HashMap;
@@ -16,26 +16,26 @@ final class TextViewport {
 
     private record Timing(String text, long sinceNanos) {}
 
-    void line(GuiGraphicsExtractor graphics, Font font, Component label, int x, int y,
+    void line(GuiGraphics graphics, Font font, Component label, int x, int y,
               int width, int color, boolean centered) {
         if (width <= 0) return;
         boolean shadow = needsShadow(color);
         int measured = font.width(label);
         if (measured <= width) {
             timing.remove(key(x,y));
-            graphics.text(font,label,centered ? x+(width-measured)/2 : x,y,color,shadow);
+            graphics.drawString(font,label,centered ? x+(width-measured)/2 : x,y,color,shadow);
             return;
         }
         int offset = scrollOffset(label,x,y,measured-width,PIXELS_PER_MS);
-        graphics.enableScissor(x,y-2,x+width,y+LINE_HEIGHT+4);
+        OritechTheme.enableScissor(graphics, x, y - 2, x + width, y + LINE_HEIGHT + 4);
         try {
-            graphics.text(font,label,x-offset,y,color,shadow);
+            graphics.drawString(font,label,x-offset,y,color,shadow);
         } finally {
             graphics.disableScissor();
         }
     }
 
-    void paragraph(GuiGraphicsExtractor graphics, Font font, Component label, int x, int y,
+    void paragraph(GuiGraphics graphics, Font font, Component label, int x, int y,
                    int width, int rows, int color) {
         if (width <= 0 || rows <= 0) return;
         boolean shadow = needsShadow(color);
@@ -44,10 +44,10 @@ final class TextViewport {
         int first = 0;
         if (hidden>0) first=scrollOffset(label,x,y,hidden,1d/1_800);
         else timing.remove(key(x,y));
-        graphics.enableScissor(x,y-2,x+width,y+rows*LINE_HEIGHT+4);
+        OritechTheme.enableScissor(graphics, x, y - 2, x + width, y + rows * LINE_HEIGHT + 4);
         try {
             for (int i=first;i<Math.min(lines.size(),first+rows);i++)
-                graphics.text(font,lines.get(i),x,y+(i-first)*LINE_HEIGHT,color,shadow);
+                graphics.drawString(font,lines.get(i),x,y+(i-first)*LINE_HEIGHT,color,shadow);
         } finally {
             graphics.disableScissor();
         }

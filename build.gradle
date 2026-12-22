@@ -5,11 +5,15 @@ plugins {
 
 version = mod_version
 group = mod_group_id
-base { archivesName = mod_id }
-java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+base { archivesName = mod_id + "-neoforge-" + minecraft_version }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 repositories {
     maven { url = 'https://maven.blamejared.com' }
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.terraformersmc.com/releases/' } }
+        filter { includeGroup 'dev.emi' }
+    }
     exclusiveContent {
         forRepository {
             maven { url = 'https://api.modrinth.com/maven' }
@@ -29,8 +33,11 @@ neoForge {
 
 dependencies {
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
-    runtimeOnly "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
-    compileOnly "maven.modrinth:jade:26.1.12+neoforge"
+    compileOnly "dev.emi:emi-neoforge:${emi_version}:api"
+    def viewer = providers.gradleProperty('viewer').getOrElse('jei')
+    if (viewer in ['jei','both']) runtimeOnly "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+    if (viewer in ['emi','both']) runtimeOnly "dev.emi:emi-neoforge:${emi_version}"
+    compileOnly "maven.modrinth:jade:15.10.6+neoforge"
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -45,7 +52,7 @@ sourceSets {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
-    ['jeo.prism.instances', 'jeo.oritech.exp17.jar'].each { prop ->
+    ['jeo.prism.instances', 'jeo.oritech.jar'].each { prop ->
         def val = System.getProperty(prop)
         if (val != null) systemProperty(prop, val)
     }

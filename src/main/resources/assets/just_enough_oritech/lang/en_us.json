@@ -1,4 +1,5 @@
 {
+  "config.jade.plugin_just_enough_oritech.reactor_printer": "Oritech 3D Printer",
   "gui.just_enough_oritech.layout_tools": "Layout",
   "gui.just_enough_oritech.layout_tools_title": "Reactor layout tools",
   "gui.just_enough_oritech.layout_current": "Core: %s × %s × %s | Limit: %s per axis",
@@ -153,7 +154,7 @@
   "gui.just_enough_oritech.printer_model": "Reactor model",
   "gui.just_enough_oritech.printer_model_drag": "LMB drag: orbit 360° • Scroll: zoom • RMB: reset",
   "gui.just_enough_oritech.printer_model_empty": "Insert a Reactor Blueprint to preview the 3D model here.",
-  "gui.just_enough_oritech.printer_help.design": "1. Open JEI Simulator (%s) and build/auto-design a reactor.",
+  "gui.just_enough_oritech.printer_help.design": "1. Open the simulator (%s) and build/auto-design a reactor.",
   "gui.just_enough_oritech.printer_help.anchor": "2. Optional: click Preview, aim in world and lock (%s).",
   "gui.just_enough_oritech.printer_help.write": "3. Click Write Blueprint to open the drafting table, insert Paper, and take your Blueprint.",
   "gui.just_enough_oritech.printer_help.slot": "4. Insert the Blueprint into this printer (defaults above top face).",
@@ -200,7 +201,7 @@
   "gui.just_enough_oritech.face.west": "West",
   "gui.just_enough_oritech.face.east": "East",
   "gui.just_enough_oritech.printer_no_job_hint": "Insert a Reactor Blueprint in the top-left slot to preview, position, and print.",
-  "gui.just_enough_oritech.printer_slot_tip": "Blueprint Slot: insert a Reactor Blueprint written in JEI",
+  "gui.just_enough_oritech.printer_slot_tip": "Blueprint Slot: insert a Reactor Blueprint from the simulator",
   "gui.just_enough_oritech.printer_orient_badge": "%s° | Ctrl: %s",
   "gui.just_enough_oritech.printer_orient_mirrored": "%s° Flip | Ctrl: %s",
   "gui.just_enough_oritech.printer_origin": "Origin: %s, %s, %s",
@@ -352,7 +353,7 @@
   "gui.just_enough_oritech.printer_tip.mode": "Switch between Build mode and reverse Dismantle mode",
   "gui.just_enough_oritech.printer_dismantle_hint": "Dismantle mode: reverses block order safely.",
   "gui.just_enough_oritech.printer_dismantle_storage": "Recovered blocks go to adjacent inventories, then to the owner.",
-  "gui.just_enough_oritech.printer_jei_lookup": "Click to view recipe in JEI",
+  "gui.just_enough_oritech.printer_jei_lookup": "Click to view recipe in JEI or EMI",
   "gui.just_enough_oritech.jade.core": "Reactor %s×%s×%s",
   "gui.just_enough_oritech.jade.missing": "Missing: %s ×%s",
   "gui.just_enough_oritech.jade.speed_eta": "Speed: %s blk/t • ETA ~%s",
@@ -718,7 +719,7 @@
   "gui.just_enough_oritech.accel.astra.input": "%s · Dropper above the controller",
   "gui.just_enough_oritech.accel.astra.input_manual": "%s · Connect your own input",
   "gui.just_enough_oritech.accel.astra.focus_tip": "Left-click to zoom in",
-  "gui.just_enough_oritech.accel.astra.jei_tip": "Right-click for JEI recipes",
+  "gui.just_enough_oritech.accel.astra.jei_tip": "Right-click for JEI or EMI recipes",
   "gui.just_enough_oritech.accel.astra.hint": "Click a marker to zoom in",
   "gui.just_enough_oritech.accel.astra.inputs": "Click an item",
   "gui.just_enough_oritech.accel.astra.no_layout": "Choose a target and a layout preset to generate a new track.",
@@ -782,5 +783,5 @@
   "gui.just_enough_oritech.accel.astra.advanced": "Advanced",
   "gui.just_enough_oritech.accel.astra.start_both": "Fire both droppers at the same time.",
   "gui.just_enough_oritech.accel.astra.return": "Back to layout",
-  "gui.just_enough_oritech.accel.astra.view_inputs": "Click an ingredient to find its input. Right-click for JEI recipes."
+  "gui.just_enough_oritech.accel.astra.view_inputs": "Click an ingredient to find its input. Right-click for JEI or EMI recipes."
 }

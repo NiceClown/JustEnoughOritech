@@ -8,7 +8,7 @@ import com.justenoughoritech.accel.AcceleratorSimulation;
 import com.justenoughoritech.network.ReactorConfigPayload;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.Quaternionf;
 
 import java.util.ArrayDeque;
@@ -18,7 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Client-side editor & simulation state for the Particle Accelerator JEI Simulator. */
+/** Client-side editor and simulation state for the Particle Accelerator Simulator. */
 public final class AcceleratorWorkbench {
     public static final AcceleratorWorkbench INSTANCE = new AcceleratorWorkbench();
     public static final int MAX_HISTORY = 32;
@@ -122,7 +122,7 @@ public final class AcceleratorWorkbench {
         for (String blockId : List.of(
                 AcceleratorParts.CONTROLLER_BLOCK, AcceleratorParts.RING_BLOCK,
                 AcceleratorParts.MOTOR_BLOCK, AcceleratorParts.SENSOR_BLOCK, AcceleratorParts.COLLECTOR_BLOCK)) {
-            Identifier id = Identifier.tryParse(blockId);
+            ResourceLocation id = ResourceLocation.tryParse(blockId);
             if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
                 issue = "gui.just_enough_oritech.missing_blocks";
                 ClientRuntimeConfig.setAcceleratorRuntimeCheck(false, issue);

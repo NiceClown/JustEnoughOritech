@@ -242,7 +242,9 @@ public final class ReactorSimulation {
         double rate = 0.0;
         for (Cell c : order) {
             if (c.part.kind() == ReactorParts.Kind.ROD) {
-                rate += (double) c.part.rodCount() * layout.height() * 20.0 / fuel.duration();
+                // tryConsumeFuel replaces a partial reserve when it cannot cover another whole tick.
+                int demand = c.part.rodCount() * layout.height();
+                if (demand > 0) rate += 20.0 / Math.max(1, fuel.duration() / demand);
             }
         }
         return rate;

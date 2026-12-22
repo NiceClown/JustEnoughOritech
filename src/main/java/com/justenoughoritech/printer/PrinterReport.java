@@ -5,7 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import java.util.ArrayList;
@@ -13,9 +13,9 @@ import java.util.List;
 
 public record PrinterReport(BlockPos printer, BlockPos origin, BlockPos obstruction, boolean unloaded,
                             List<Missing> missing) implements CustomPacketPayload {
-    public record Missing(Identifier item, int count) {}
+    public record Missing(ResourceLocation item, int count) {}
     public static final Type<PrinterReport> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID,"printer_report"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID,"printer_report"));
     public static final StreamCodec<RegistryFriendlyByteBuf,PrinterReport> CODEC =
             StreamCodec.of(PrinterReport::encode,PrinterReport::decode);
 
@@ -27,7 +27,7 @@ public record PrinterReport(BlockPos printer, BlockPos origin, BlockPos obstruct
         buf.writeBoolean(report.unloaded);
         buf.writeVarInt(report.missing.size());
         for (var entry : report.missing) {
-            buf.writeIdentifier(entry.item);
+            buf.writeResourceLocation(entry.item);
             buf.writeVarInt(entry.count);
         }
     }
@@ -40,7 +40,7 @@ public record PrinterReport(BlockPos printer, BlockPos origin, BlockPos obstruct
         int count = buf.readVarInt();
         if (count < 0 || count > 64) throw new IllegalArgumentException("Invalid material count");
         var missing = new ArrayList<Missing>(count);
-        for (int i=0;i<count;i++) missing.add(new Missing(buf.readIdentifier(),buf.readVarInt()));
+        for (int i=0;i<count;i++) missing.add(new Missing(buf.readResourceLocation(),buf.readVarInt()));
         return new PrinterReport(printer,origin,obstruction,unloaded,List.copyOf(missing));
     }
 

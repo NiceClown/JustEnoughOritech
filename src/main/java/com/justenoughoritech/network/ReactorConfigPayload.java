@@ -5,7 +5,7 @@ import com.justenoughoritech.accel.AcceleratorConfig;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -92,7 +92,7 @@ public record ReactorConfigPayload(
     }
 
     public static final Type<ReactorConfigPayload> TYPE = new Type<>(
-            Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "reactor_config"));
+            ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "reactor_config"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, ReactorConfigPayload> STREAM_CODEC =
             StreamCodec.of(ReactorConfigPayload::write, ReactorConfigPayload::read);
@@ -249,7 +249,7 @@ public record ReactorConfigPayload(
     }
 
     public static void handleClient(ReactorConfigPayload payload, IPayloadContext context) {
-        handleClient(payload, context, FMLEnvironment.getDist());
+        handleClient(payload, context, FMLEnvironment.dist);
     }
 
     static void handleClient(ReactorConfigPayload payload, IPayloadContext context, Dist dist) {

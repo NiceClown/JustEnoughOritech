@@ -4,7 +4,7 @@ import com.justenoughoritech.JustEnoughOritech;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
@@ -15,7 +15,7 @@ public record UpdateBlueprintBenchNameRequest(String name) implements CustomPack
     }
 
     public static final Type<UpdateBlueprintBenchNameRequest> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "blueprint_bench_name"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "blueprint_bench_name"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, UpdateBlueprintBenchNameRequest> CODEC = StreamCodec.of(
             (buf, req) -> buf.writeUtf(req.name(), BlueprintData.MAX_NAME_LENGTH),

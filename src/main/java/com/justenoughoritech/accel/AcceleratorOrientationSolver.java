@@ -73,11 +73,12 @@ public final class AcceleratorOrientationSolver {
             dists[dir] = Double.POSITIVE_INFINITY;
             int dx = DX[dir], dz = DZ[dir];
             double stepLen = STEP_LEN[dir];
-            for (int step = 1; (int) (step * stepLen) <= maxGateDist; step++) {
+            for (int step = 1; step <= maxGateDist; step++) {
                 int nx = x + dx * step;
                 int nz = z + dz * step;
                 if (nx < 0 || nx >= width || nz < 0 || nz >= length) break;
                 AcceleratorParts.Kind k = grid[nz * width + nx];
+                if (k == AcceleratorParts.Kind.CONTROLLER || k == AcceleratorParts.Kind.TACHYON_COLLECTOR) break;
                 if (k != null && k.isTrackGate()) {
                     dists[dir] = step * stepLen;
                     break;

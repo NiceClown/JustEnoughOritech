@@ -1,7 +1,7 @@
 package com.justenoughoritech.sim;
 
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 
 import java.lang.reflect.Method;
@@ -38,13 +38,13 @@ public final class ReactorParts {
 
     public static Part wall() { return find("reactor_wall"); }
     public static Part fuelPort() { return find("reactor_fuel_port"); }
-    public static Part coolantPort() { return find("reactor_coolant_absorber_port"); }
+    public static Part coolantPort() { return find("reactor_absorber_port"); }
     public static Part energyPort() { return find("reactor_energy_port"); }
 
     private static Part find(String path) {
-        var id = Identifier.fromNamespaceAndPath("oritech", path);
+        var id = ResourceLocation.fromNamespaceAndPath("oritech", path);
         if (!BuiltInRegistries.BLOCK.containsKey(id)) return Part.EMPTY;
-        Block block = BuiltInRegistries.BLOCK.getValue(id);
+        Block block = BuiltInRegistries.BLOCK.get(id);
         return block == null ? Part.EMPTY : new Part(id.toString(), humanize(path), block, Kind.EMPTY, 0, 0);
     }
 
@@ -54,7 +54,7 @@ public final class ReactorParts {
         if (name.endsWith("ReactorHeatPipeBlock")) return Kind.PIPE;
         if (name.endsWith("ReactorAbsorberBlock")) return Kind.ABSORBER;
         if (name.endsWith("ReactorHeatVentBlock")) return Kind.VENT;
-        if (name.endsWith("ReactorNeutronReflectorBlock")) return Kind.REFLECTOR;
+        if (name.endsWith("ReactorReflectorBlock")) return Kind.REFLECTOR;
         return Kind.EMPTY;
     }
 

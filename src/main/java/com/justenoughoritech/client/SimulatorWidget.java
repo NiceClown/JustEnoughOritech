@@ -8,25 +8,23 @@ import com.justenoughoritech.printer.ReactorWorldScanner;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.justenoughoritech.sim.ReactorParts;
 import com.justenoughoritech.sim.ReactorSimulation;
-import mezz.jei.api.gui.builder.ITooltipBuilder;
-import mezz.jei.api.gui.widgets.IRecipeWidget;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.navigation.ScreenPosition;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.neoforged.neoforge.client.event.ScreenEvent;
-import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -36,7 +34,7 @@ import java.util.function.IntConsumer;
 
 import static com.justenoughoritech.client.SimulatorFrame.*;
 
-public final class SimulatorWidget implements IRecipeWidget {
+public final class SimulatorWidget implements SimulatorPanel {
     private static final int CELL = 17, GX = 14, GY = 44, GRID = 5;
     private static final int PART_SLOT_X = 24, PART_SLOT_Y = 174;
     private static final int LIST_TOP = 152, LIST_HEIGHT = 70, LIST_ROWS = 6;
@@ -90,19 +88,20 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     @Override
-    public void drawWidget(GuiGraphicsExtractor graphics, double mouseX, double mouseY) {
+    public void drawWidget(GuiGraphics graphics, double mouseX, double mouseY) {
         WB.refreshParts();
         WB.refreshInputs();
         lastMouseX = mouseX / scale;
         lastMouseY = mouseY / scale;
         var pose = graphics.pose();
-        pose.pushMatrix();
-        pose.scale(scale);
+        pose.pushPose();
+        pose.scale(scale, scale, 1);
         try {
-            graphics.enableScissor(0, 0, W, H);
+            var matrix = pose.last().pose();
+            var clip = OritechTheme.enableScissor(graphics, 0, 0, W, H);
             try {
-                viewport = new Viewport(Minecraft.getInstance().screen, this, graphics.peekScissorStack(),
-                        pose.m20(), pose.m21(), pose.m00(), pose.m11());
+                viewport = new Viewport(Minecraft.getInstance().screen, this, clip,
+                        matrix.m30(), matrix.m31(), matrix.m00(), matrix.m11());
                 drawEditor(graphics);
                 for (var button : buttons()) button.draw(graphics, textViewport, mouseX / scale, mouseY / scale);
                 drawEye(graphics);
@@ -110,7 +109,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                 graphics.disableScissor();
             }
         } finally {
-            pose.popMatrix();
+            pose.popPose();
         }
     }
 
@@ -152,7 +151,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                 gridDrag = view;
                 gridDragButton = event.getButton();
                 gridDragMode = event.getButton() == 1 ? DragMode.ERASE
-                        : (Minecraft.getInstance().hasShiftDown() || event.getMouseButtonEvent().hasShiftDown()) ? DragMode.COPY
+                        : Screen.hasShiftDown() ? DragMode.COPY
                         : (WB.pasteMode && WB.clipboard != null ? DragMode.PASTE : DragMode.PAINT);
                 gridDragStartX = gridDragEndX = cx;
                 gridDragStartZ = gridDragEndZ = cz;
@@ -250,8 +249,8 @@ public final class SimulatorWidget implements IRecipeWidget {
         var view = viewport;
         if (view == null || view.screen() != event.getScreen()) return;
         if (event.getScreen().getFocused() instanceof EditBox) return;
-        var key = event.getKeyEvent();
-        if (key.key() == GLFW.GLFW_KEY_ESCAPE && WB.pasteMode) {
+        int key = event.getKeyCode();
+        if (key == GLFW.GLFW_KEY_ESCAPE && WB.pasteMode) {
             WB.pasteMode = false;
             gridDrag = null;
             gridDragButton = -1;
@@ -259,16 +258,19 @@ public final class SimulatorWidget implements IRecipeWidget {
             event.setCanceled(true);
             return;
         }
-        if (!(key.hasControlDownWithQuirk() || key.hasControlDown()) || key.hasAltDown()) return;
+        int modifiers = event.getModifiers();
+        int control = GLFW.GLFW_MOD_CONTROL | (Minecraft.ON_OSX ? GLFW.GLFW_MOD_SUPER : 0);
+        if ((modifiers & control) == 0 || (modifiers & GLFW.GLFW_MOD_ALT) != 0) return;
+        boolean shift = (modifiers & GLFW.GLFW_MOD_SHIFT) != 0;
         boolean handled = false;
-        if (key.key() == GLFW.GLFW_KEY_Z) {
-            handled = key.hasShiftDown() ? WB.redo() : WB.undo();
-        } else if (key.key() == GLFW.GLFW_KEY_Y && !key.hasShiftDown()) {
+        if (key == GLFW.GLFW_KEY_Z) {
+            handled = shift ? WB.redo() : WB.undo();
+        } else if (key == GLFW.GLFW_KEY_Y && !shift) {
             handled = WB.redo();
-        } else if (key.key() == GLFW.GLFW_KEY_C && !key.hasShiftDown()) {
+        } else if (key == GLFW.GLFW_KEY_C && !shift) {
             copyVisibleGrid();
             handled = true;
-        } else if (key.key() == GLFW.GLFW_KEY_V && !key.hasShiftDown() && WB.clipboard != null) {
+        } else if (key == GLFW.GLFW_KEY_V && !shift && WB.clipboard != null) {
             int[] hovered = view.widget().hoveredGridCell();
             int tx = hovered != null ? hovered[0] : WB.cursorX;
             int tz = hovered != null ? hovered[1] : WB.cursorZ;
@@ -302,7 +304,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         return cx >= 0 && cx < WB.layout.width() && cz >= 0 && cz < WB.layout.length() ? new int[]{cx, cz} : null;
     }
 
-    private void drawEditor(GuiGraphicsExtractor g) {
+    private void drawEditor(GuiGraphics g) {
         var compatibility = ClientRuntimeConfig.compatibility();
         frame.header(g, Component.translatable("jei.just_enough_oritech.reactor.title"), compatibility,
                 issueText(ClientRuntimeConfig.runtimeIssue()));
@@ -316,7 +318,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         text(g, 10, 132, 93, tr("selected", selected == null ? tr("empty") : selected.getName()), OritechTheme.TEXT_DARK);
         OritechTheme.slot(g, PART_SLOT_X, PART_SLOT_Y);
         if (selected != null) {
-            g.fakeItem(new ItemStack(selected), PART_SLOT_X + 1, PART_SLOT_Y + 1);
+            g.renderFakeItem(new ItemStack(selected), PART_SLOT_X + 1, PART_SLOT_Y + 1);
         } else {
             g.fill(PART_SLOT_X + 1, PART_SLOT_Y + 1, PART_SLOT_X + 17, PART_SLOT_Y + 17, 0x70232930);
         }
@@ -379,14 +381,14 @@ public final class SimulatorWidget implements IRecipeWidget {
                 WB.blueprintStatus, WB.blueprintStatusError, layoutErrors());
     }
 
-    private void resource(GuiGraphicsExtractor g, int y, String key, ItemStack stack) {
+    private void resource(GuiGraphics g, int y, String key, ItemStack stack) {
         text(g, 271, y + 4, "fuel".equals(key) ? 51 : 124, tr(key), OritechTheme.TEXT_DARK);
-        if (!stack.isEmpty()) g.fakeItem(stack, 399, y);
+        if (!stack.isEmpty()) g.renderFakeItem(stack, 399, y);
         OritechTheme.inset(g, 289, y + 18, 109, BUTTON_H);
         text(g, 292, y + 22, 103, stack.isEmpty() ? tr("none") : stack.getHoverName(), OritechTheme.TEXT_LIGHT);
     }
 
-    private void drawGrid(GuiGraphicsExtractor g) {
+    private void drawGrid(GuiGraphics g) {
         OritechTheme.inset(g, GX - 1, GY - 1, GRID * CELL + 2, GRID * CELL + 2);
         for (int z = 0; z < GRID; z++) {
             for (int x = 0; x < GRID; x++) {
@@ -398,8 +400,8 @@ public final class SimulatorWidget implements IRecipeWidget {
                 if (WB.simulation != null && WB.simulation.cell(cx, cz) != null)
                     g.fill(px, py, px + CELL - 1, py + CELL - 1, heatColor(WB.simulation.cell(cx, cz).heat));
                 var part = WB.layout.get(cx, cz);
-                if (part.block() != null) g.fakeItem(new ItemStack(part.block()), px, py);
-                if (cx == WB.cursorX && cz == WB.cursorZ) g.outline(px, py, CELL - 1, CELL - 1, SELECTED);
+                if (part.block() != null) g.renderFakeItem(new ItemStack(part.block()), px, py);
+                if (cx == WB.cursorX && cz == WB.cursorZ) g.renderOutline(px, py, CELL - 1, CELL - 1, SELECTED);
             }
         }
         if (gridDrag != null && gridDrag.screen() == Minecraft.getInstance().screen) {
@@ -434,8 +436,8 @@ public final class SimulatorWidget implements IRecipeWidget {
                         if (!mirrored) continue;
                         int px = GX + vx * CELL, py = GY + vz * CELL;
                         g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x3356C8DB);
-                        if (!erase && dragPart != null) g.fakeItem(new ItemStack(dragPart), px, py);
-                        g.outline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
+                        if (!erase && dragPart != null) g.renderFakeItem(new ItemStack(dragPart), px, py);
+                        g.renderOutline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
                     }
                 }
             }
@@ -452,7 +454,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                         int py = GY + (gz - WB.gridOffsetZ) * CELL;
                         g.fill(px, py, px + CELL - 1, py + CELL - 1, fill);
                         if (!copy && !erase && dragPart != null) {
-                            g.fakeItem(new ItemStack(dragPart), px, py);
+                            g.renderFakeItem(new ItemStack(dragPart), px, py);
                         }
                     }
                 }
@@ -460,7 +462,7 @@ public final class SimulatorWidget implements IRecipeWidget {
                 int bz = GY + (selMinZ - WB.gridOffsetZ) * CELL;
                 int bw = (selMaxX - selMinX + 1) * CELL - 1;
                 int bh = (selMaxZ - selMinZ + 1) * CELL - 1;
-                g.outline(bx, bz, bw, bh, border);
+                g.renderOutline(bx, bz, bw, bh, border);
             }
         } else if (WB.pasteMode && WB.clipboard != null) {
             int[] hovered = hoveredGridCell();
@@ -472,7 +474,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         }
     }
 
-    private void drawPatternPreview(GuiGraphicsExtractor g, int minX, int minZ, int maxX, int maxZ, Workbench.Pattern pattern) {
+    private void drawPatternPreview(GuiGraphics g, int minX, int minZ, int maxX, int maxZ, Workbench.Pattern pattern) {
         int width = WB.layout.width(), length = WB.layout.length();
         if (WB.symmetry != Workbench.Symmetry.OFF) {
             for (int vz = 0; vz < GRID; vz++) {
@@ -490,8 +492,8 @@ public final class SimulatorWidget implements IRecipeWidget {
                     if (mirroredPart == null) continue;
                     int px = GX + vx * CELL, py = GY + vz * CELL;
                     g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x3356C8DB);
-                    if (mirroredPart.block() != null) g.fakeItem(new ItemStack(mirroredPart.block()), px, py);
-                    g.outline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
+                    if (mirroredPart.block() != null) g.renderFakeItem(new ItemStack(mirroredPart.block()), px, py);
+                    g.renderOutline(px, py, CELL - 1, CELL - 1, OritechTheme.CYAN_BRIGHT);
                 }
             }
         }
@@ -506,15 +508,15 @@ public final class SimulatorWidget implements IRecipeWidget {
                 int py = GY + (gz - WB.gridOffsetZ) * CELL;
                 var part = pattern.get((gx - minX) % pattern.width(), (gz - minZ) % pattern.length());
                 g.fill(px, py, px + CELL - 1, py + CELL - 1, 0x444CF570);
-                if (part.block() != null) g.fakeItem(new ItemStack(part.block()), px, py);
+                if (part.block() != null) g.renderFakeItem(new ItemStack(part.block()), px, py);
             }
         }
         int bx = GX + (selMinX - WB.gridOffsetX) * CELL;
         int bz = GY + (selMinZ - WB.gridOffsetZ) * CELL;
-        g.outline(bx, bz, (selMaxX - selMinX + 1) * CELL - 1, (selMaxZ - selMinZ + 1) * CELL - 1, 0xFF57FF6A);
+        g.renderOutline(bx, bz, (selMaxX - selMinX + 1) * CELL - 1, (selMaxZ - selMinZ + 1) * CELL - 1, 0xFF57FF6A);
     }
 
-    private void drawHeatLegend(GuiGraphicsExtractor g) {
+    private void drawHeatLegend(GuiGraphics g) {
         var font = Minecraft.getInstance().font;
         var label = tr("heat_legend");
         int x = PREVIEW_X;
@@ -526,9 +528,9 @@ public final class SimulatorWidget implements IRecipeWidget {
         legendEntry(g, x, SELECTED, tr("heat_legend_selected"), true);
     }
 
-    private int legendEntry(GuiGraphicsExtractor g, int x, int color, Component label, boolean outline) {
+    private int legendEntry(GuiGraphics g, int x, int color, Component label, boolean outline) {
         g.fill(x, 28, x + 8, 36, OritechTheme.INSET_BG);
-        if (outline) g.outline(x, 28, 8, 8, color);
+        if (outline) g.renderOutline(x, 28, 8, 8, color);
         else g.fill(x, 28, x + 8, 36, color);
         int width = Minecraft.getInstance().font.width(label);
         text(g, x + 10, 28, Math.min(width, 416 - x - 10), label, OritechTheme.TEXT_DARK);
@@ -541,7 +543,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         return scaled >= maximum * HOT_THRESHOLD ? HOT : scaled >= maximum * WARM_THRESHOLD ? WARM : COOL;
     }
 
-    private void drawHeatGraph(GuiGraphicsExtractor g) {
+    private void drawHeatGraph(GuiGraphics g) {
         OritechTheme.inset(g, PREVIEW_X, 167, PREVIEW_W, 16);
         if (WB.simulation == null) return;
         int[] history = WB.simulation.heatHistory();
@@ -552,7 +554,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         }
     }
 
-    private void drawReport(GuiGraphicsExtractor g, ClientRuntimeConfig.Compatibility compatibility) {
+    private void drawReport(GuiGraphics g, ClientRuntimeConfig.Compatibility compatibility) {
         OritechTheme.inset(g, 271, 134, 145, 88);
         if (compatibility == ClientRuntimeConfig.Compatibility.WAITING) {
             paragraph(g, 275, 140, 136, 3, tr("waiting"), OritechTheme.TEXT_MUTED);
@@ -590,7 +592,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         drawRateRow(g, 211, tr("economy.coolant_short"), coolValue);
     }
 
-    private void drawRateRow(GuiGraphicsExtractor g, int y, Component label, Component value) {
+    private void drawRateRow(GuiGraphics g, int y, Component label, Component value) {
         var font = Minecraft.getInstance().font;
         int vw = Math.min(87, font.width(value));
         text(g, 275, y, 133 - vw, label, OritechTheme.TEXT_MUTED);
@@ -607,7 +609,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         return WB.layout.blockCounts().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList();
     }
 
-    private void drawBlockList(GuiGraphicsExtractor g) {
+    private void drawBlockList(GuiGraphics g) {
         var entries = blockList();
         int max = Math.max(0, entries.size() - LIST_ROWS);
         WB.blockOffset = Math.clamp(WB.blockOffset, 0, max);
@@ -615,7 +617,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         OritechTheme.inset(g, 271, LIST_TOP, 145, LIST_HEIGHT);
         for (int i = 0; i < LIST_ROWS && WB.blockOffset + i < entries.size(); i++) {
             var entry = entries.get(WB.blockOffset + i);
-            var name = BuiltInRegistries.BLOCK.getValue(Identifier.parse(entry.getKey())).getName();
+            var name = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(entry.getKey())).getName();
             text(g, 274, LIST_TOP + 2 + i * 11, 95, name, OritechTheme.TEXT_LIGHT);
             String count = Integer.toString(entry.getValue());
             var font = Minecraft.getInstance().font;
@@ -638,7 +640,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         WB.blockOffset = max == 0 ? 0 : Math.clamp((int) Math.round((y - LIST_TOP - height / 2d) * max / (LIST_HEIGHT - height)), 0, max);
     }
 
-    private void drawEye(GuiGraphicsExtractor g) {
+    private void drawEye(GuiGraphics g) {
         int x = EYE_X + 5, y = TOOLS_Y + 5;
         int ink = WB.showEditArea ? OritechTheme.TEXT_DARK : OritechTheme.TEXT_LIGHT;
         g.fill(x + 2, y, x + 6, y + 1, ink);
@@ -665,7 +667,7 @@ public final class SimulatorWidget implements IRecipeWidget {
 
         boolean at(double mx, double my) { return mx >= x && mx < x + w && my >= y && my < y + h; }
 
-        void draw(GuiGraphicsExtractor g, TextViewport viewport, double mx, double my) {
+        void draw(GuiGraphics g, TextViewport viewport, double mx, double my) {
             OritechTheme.button(g, x, y, w, h, style, at(mx, my), enabled);
             if (!label.getString().isEmpty()) {
                 int color = OritechTheme.buttonTextColor(style, enabled);
@@ -685,15 +687,14 @@ public final class SimulatorWidget implements IRecipeWidget {
 
     private Control stepControl(int x, int y, String key, IntConsumer action) {
         return new Control(x, y, 22, 14, tr(key), tr("control." + key), true, OritechTheme.ButtonStyle.DARK, () -> {
-            var mc = Minecraft.getInstance();
-            action.accept(mc.hasControlDown() ? 50 : mc.hasShiftDown() ? 10 : 1);
+            action.accept(Screen.hasControlDown() ? 50 : Screen.hasShiftDown() ? 10 : 1);
         }, true);
     }
 
     private List<Control> buttons() {
         var controls = new ArrayList<Control>();
         controls.add(new Control(426, 5, 84, 14, tr("switch_to_accel"), tr("control.switch_to_accel"), true,
-                OritechTheme.ButtonStyle.DARK, com.justenoughoritech.compat.jei.JEIPlugin::openAcceleratorSimulator));
+                OritechTheme.ButtonStyle.DARK, RecipeViewer::openAcceleratorSimulator));
         Component symLabel = switch (WB.symmetry) {
             case OFF -> tr("symmetry.off");
             case X -> tr("symmetry.x");
@@ -817,7 +818,7 @@ public final class SimulatorWidget implements IRecipeWidget {
     }
 
     private static BlueprintData findBlueprintInHandOrInventory(Inventory inv) {
-        ItemStack main = inv.getSelectedItem();
+        ItemStack main = inv.getSelected();
         if (main.is(PrinterContent.BLUEPRINT.get()) && main.get(PrinterContent.BLUEPRINT_DATA.get()) != null) {
             return main.get(PrinterContent.BLUEPRINT_DATA.get());
         }
@@ -882,7 +883,7 @@ public final class SimulatorWidget implements IRecipeWidget {
             WB.blueprintStatusError = true;
             return;
         }
-        ClientPacketDistributor.sendToServer(new OpenBlueprintBenchRequest(
+        PacketDistributor.sendToServer(new OpenBlueprintBenchRequest(
                 PrinterLayout.from(WB.layout), ProjectionController.lockedAnchor(), WB.blueprintName));
     }
 
@@ -917,11 +918,11 @@ public final class SimulatorWidget implements IRecipeWidget {
     private void fuel(int delta) { WB.selectedFuel += delta; WB.edited(); }
     private void coolant(int delta) { WB.selectedCoolant += delta; WB.edited(); }
 
-    private void text(GuiGraphicsExtractor g, int x, int y, int width, Component label, int color) {
+    private void text(GuiGraphics g, int x, int y, int width, Component label, int color) {
         textViewport.line(g, Minecraft.getInstance().font, label, x, y, width, color, false);
     }
 
-    private void paragraph(GuiGraphicsExtractor g, int x, int y, int width, int rows, Component label, int color) {
+    private void paragraph(GuiGraphics g, int x, int y, int width, int rows, Component label, int color) {
         textViewport.paragraph(g, Minecraft.getInstance().font, label, x, y, width, rows, color);
     }
 
@@ -931,7 +932,7 @@ public final class SimulatorWidget implements IRecipeWidget {
     private static boolean list(double x, double y) { return WB.blocksMode && x >= 271 && x < 416 && y >= LIST_TOP && y < LIST_TOP + LIST_HEIGHT; }
 
     @Override
-    public void getTooltip(ITooltipBuilder tooltip, double mx, double my) {
+    public void getTooltip(SimulatorPanel.Tooltip tooltip, double mx, double my) {
         double x = mx / scale, y = my / scale;
         for (var button : buttons()) {
             if (!button.at(x, y)) continue;
@@ -1042,7 +1043,7 @@ public final class SimulatorWidget implements IRecipeWidget {
             int localRow = ((int) y - LIST_TOP) / 11;
             int row = WB.blockOffset + localRow;
             if (localRow >= 0 && localRow < LIST_ROWS && row < entries.size())
-                tooltip.add(BuiltInRegistries.BLOCK.getValue(Identifier.parse(entries.get(row).getKey())).getName());
+                tooltip.add(BuiltInRegistries.BLOCK.get(ResourceLocation.parse(entries.get(row).getKey())).getName());
         }
     }
 
@@ -1091,7 +1092,7 @@ public final class SimulatorWidget implements IRecipeWidget {
         if (dx == 0 && dy == 0) return false;
         boolean horizontalWheel = Math.abs(dx) > Math.abs(dy);
         int delta = (horizontalWheel ? dx : dy) < 0 ? 1 : -1;
-        if (horizontalWheel || Minecraft.getInstance().hasShiftDown())
+        if (horizontalWheel || Screen.hasShiftDown())
             WB.gridOffsetX = Math.clamp(WB.gridOffsetX + delta, 0, Math.max(0, WB.layout.width() - GRID));
         else WB.gridOffsetZ = Math.clamp(WB.gridOffsetZ + delta, 0, Math.max(0, WB.layout.length() - GRID));
         return true;

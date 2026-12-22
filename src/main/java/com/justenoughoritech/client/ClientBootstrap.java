@@ -25,8 +25,6 @@ public final class ClientBootstrap {
                 event.register(com.justenoughoritech.printer.PrinterContent.MENU.get(), PrinterScreen::new);
                 event.register(com.justenoughoritech.printer.PrinterContent.BENCH_MENU.get(), BlueprintBenchScreen::new);
         });
-        modBus.addListener((net.neoforged.neoforge.client.event.RegisterPictureInPictureRenderersEvent event) ->
-                event.register(AssemblyPreview.State.class, AssemblyPreview::new));
     }
 
     /** The next connection must not inherit the previous server's config, results or simulation. */

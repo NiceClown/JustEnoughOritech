@@ -30,7 +30,7 @@ class ClientSessionLifecycleTest {
 
     @Test
     void disconnectForgetsTheServerSnapshot() {
-        ClientRuntimeConfig.accept(snapshot("2.0.0-exp14", true, ""));
+        ClientRuntimeConfig.accept(snapshot("1.2.11", true, ""));
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
 
         ClientRuntimeConfig.reset();
@@ -43,12 +43,12 @@ class ClientSessionLifecycleTest {
 
     @Test
     void reloadReplacesTheSnapshotAndRearmsRuntimeVerification() {
-        var first = snapshot("2.0.0-exp14", true, "");
+        var first = snapshot("1.2.11", true, "");
         ClientRuntimeConfig.accept(first);
         ClientRuntimeConfig.setRuntimeCheck(false, "stale runtime verdict");
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());
 
-        var reloaded = snapshot("2.0.0-exp14", true, "");
+        var reloaded = snapshot("1.2.11", true, "");
         ClientRuntimeConfig.accept(reloaded);
 
         assertNotSame(first, ClientRuntimeConfig.snapshot(), "each payload is a fresh server snapshot");
@@ -59,7 +59,7 @@ class ClientSessionLifecycleTest {
 
     @Test
     void unreachableServerYieldsIncompatibleAndNoConfig() {
-        ClientRuntimeConfig.accept(snapshot("2.0.0-exp12", false, "gui.just_enough_oritech.no_fuel"));
+        ClientRuntimeConfig.accept(snapshot("1.2.10", false, "gui.just_enough_oritech.no_fuel"));
 
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());
         assertEquals("gui.just_enough_oritech.no_fuel", ClientRuntimeConfig.runtimeIssue());
@@ -69,7 +69,7 @@ class ClientSessionLifecycleTest {
     @Test
     void aServerSessionChangeDropsDerivedWorkbenchState() {
         var workbench = Workbench.INSTANCE;
-        ClientRuntimeConfig.accept(snapshot("2.0.0-exp14", true, ""));
+        ClientRuntimeConfig.accept(snapshot("1.2.11", true, ""));
         workbench.designStatus = Component.literal("auto design result");
         workbench.issue = "gui.just_enough_oritech.missing_blocks";
 
@@ -84,7 +84,7 @@ class ClientSessionLifecycleTest {
 
     @Test
     void guardFollowsBlueprintEditsAndSnapshotReplacement() {
-        var first = snapshot("2.0.0-exp14", true, "");
+        var first = snapshot("1.2.11", true, "");
         ClientRuntimeConfig.accept(first);
 
         var guard = DesignGuard.capture();
@@ -96,7 +96,7 @@ class ClientSessionLifecycleTest {
         var afterEdit = DesignGuard.capture();
         assertTrue(afterEdit.isCurrent());
 
-        ClientRuntimeConfig.accept(snapshot("2.0.0-exp14", true, ""));
+        ClientRuntimeConfig.accept(snapshot("1.2.11", true, ""));
         assertFalse(afterEdit.isCurrent(), "a reload invalidates results computed against the old payload");
 
         var afterReload = DesignGuard.capture();

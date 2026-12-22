@@ -4,3 +4,4 @@ run/
 libs/
 logs/
 branding/
+/config/just_enough_oritech/client_prefs.json

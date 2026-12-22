@@ -3,12 +3,12 @@ package com.justenoughoritech.client;
 import com.justenoughoritech.accel.AcceleratorConfig;
 import com.justenoughoritech.accel.AcceleratorDesigner;
 import com.justenoughoritech.network.ReactorConfigPayload;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.Locale;
@@ -428,7 +428,7 @@ public final class AcceleratorAutoDesignScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, 0xA8101216);
         OritechTheme.panel(g, left, top, PANEL_W, PANEL_H);
         OritechTheme.headerBar(g, left + 1, top + 1, PANEL_W - 2, 19);
@@ -484,23 +484,25 @@ public final class AcceleratorAutoDesignScreen extends Screen {
             text.paragraph(g, font, tr(includeRedstone ? "accel.auto.redstone_preview_hint" : "accel.auto.constraints_hint"),
                     left + 13, top + 173, PANEL_W - 26, 3, OritechTheme.TEXT_MUTED);
         }
+    }
 
-        // Render buttons & EditBoxes first
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.render(g, mouseX, mouseY, partialTick);
 
         // Overlay icon, target text, and dropdown indicator ON TOP of targetPickerBtn
         drawTargetPickerOverlay(g);
     }
 
-    private void drawTargetPickerOverlay(GuiGraphicsExtractor g) {
+    private void drawTargetPickerOverlay(GuiGraphics g) {
         int bx = left + 146, by = top + 31, bw = 202;
         var recipe = currentRecipe();
         if (goalMode == AcceleratorDesigner.GoalMode.COLLISION_RECIPE && recipe != null) {
             String countSuffix = recipe.outputCount() > 1 ? " ×" + recipe.outputCount() : "";
-            Identifier outId = Identifier.tryParse(recipe.outputId());
+            ResourceLocation outId = ResourceLocation.tryParse(recipe.outputId());
             if (outId != null && BuiltInRegistries.ITEM.containsKey(outId)) {
-                var stack = new ItemStack(BuiltInRegistries.ITEM.getValue(outId));
-                g.fakeItem(stack, bx + 3, by + 1);
+                var stack = new ItemStack(BuiltInRegistries.ITEM.get(outId));
+                g.renderFakeItem(stack, bx + 3, by + 1);
                 text.line(g, font, Component.literal(stack.getHoverName().getString() + countSuffix + " (" + recipe.energyJoules() + " J)"),
                         bx + 22, by + 5, bw - 36, OritechTheme.TEXT_LIGHT, false);
             } else {
@@ -511,12 +513,12 @@ public final class AcceleratorAutoDesignScreen extends Screen {
             String iconId = switch (goalMode) {
                 case NETHER_PORTAL -> "minecraft:obsidian";
                 case END_PORTAL -> "minecraft:end_portal_frame";
-                case BLACK_HOLE -> BuiltInRegistries.ITEM.containsKey(Identifier.parse("oritech:black_hole_block"))
+                case BLACK_HOLE -> BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse("oritech:black_hole_block"))
                         ? "oritech:black_hole_block" : "minecraft:ender_eye";
                 default -> "oritech:accelerator_sensor";
             };
             var icon = AcceleratorTargetPickerScreen.resolveIcon(iconId);
-            if (!icon.isEmpty()) g.fakeItem(icon, bx + 3, by + 1);
+            if (!icon.isEmpty()) g.renderFakeItem(icon, bx + 3, by + 1);
             int spd = Math.max(1, parseInt(speedDraft, WB.effectiveTargetSpeed()));
             String unit = goalMode.isCollisionGoal() ? "J" : tr("accel.unit.ms").getString();
             text.line(g, font, Component.literal(goalLabel().getString() + " (" + spd + " " + unit + ")"),

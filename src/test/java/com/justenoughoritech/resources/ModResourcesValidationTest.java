@@ -190,7 +190,7 @@ class ModResourcesValidationTest {
                 Files.readString(RESOURCES.resolve("just_enough_oritech.mixins.json"), StandardCharsets.UTF_8))
                 .getAsJsonObject();
         assertTrue(json.get("required").getAsBoolean());
-        assertEquals("JAVA_25", json.get("compatibilityLevel").getAsString());
+        assertEquals("JAVA_21", json.get("compatibilityLevel").getAsString());
         String pkg = json.get("package").getAsString();
         assertEquals("com.justenoughoritech.mixin", pkg);
         var clientMixins = json.getAsJsonArray("client");
@@ -222,7 +222,7 @@ class ModResourcesValidationTest {
             }
         }
         // FTB Evolution 2 unifies steel ingots via #c:ingots/steel; hardcoded oritech:steel_ingot is uncraftable there.
-        assertEquals("#c:ingots/steel", keys.get("S").getAsString(),
+        assertEquals("c:ingots/steel", keys.getAsJsonObject("S").get("tag").getAsString(),
                 "Steel slot must use #c:ingots/steel tag for modpack unification compatibility");
     }
 
@@ -238,10 +238,10 @@ class ModResourcesValidationTest {
         }
 
         var itemDef = JsonParser.parseString(
-                Files.readString(RESOURCES.resolve("assets/just_enough_oritech/items/reactor_printer.json"),
+                Files.readString(RESOURCES.resolve("assets/just_enough_oritech/models/item/reactor_printer.json"),
                         StandardCharsets.UTF_8)).getAsJsonObject();
         assertEquals("just_enough_oritech:block/reactor_printer",
-                itemDef.getAsJsonObject("model").get("model").getAsString());
+                itemDef.get("parent").getAsString());
 
         var model = JsonParser.parseString(
                 Files.readString(RESOURCES.resolve("assets/just_enough_oritech/models/block/reactor_printer.json"),
@@ -270,15 +270,10 @@ class ModResourcesValidationTest {
         assertEquals("just_enough_oritech:reactor_printer",
                 pool.getAsJsonArray("entries").get(0).getAsJsonObject().get("name").getAsString());
 
-        var bpItemDef = JsonParser.parseString(
-                Files.readString(RESOURCES.resolve("assets/just_enough_oritech/items/reactor_blueprint.json"),
-                        StandardCharsets.UTF_8)).getAsJsonObject();
-        assertEquals("just_enough_oritech:item/reactor_blueprint",
-                bpItemDef.getAsJsonObject("model").get("model").getAsString());
-
         var bpModel = JsonParser.parseString(
                 Files.readString(RESOURCES.resolve("assets/just_enough_oritech/models/item/reactor_blueprint.json"),
                         StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals("minecraft:item/generated", bpModel.get("parent").getAsString());
         assertEquals("just_enough_oritech:item/reactor_blueprint",
                 bpModel.getAsJsonObject("textures").get("layer0").getAsString());
     }
@@ -306,6 +301,7 @@ class ModResourcesValidationTest {
         assertTrue(toml.contains("modId=\"minecraft\""));
         assertTrue(toml.contains("modId=\"oritech\""));
         assertTrue(toml.contains("modId=\"jei\""));
+        assertTrue(toml.contains("modId=\"emi\""));
     }
 
     private static int countPlaceholders(String value) {

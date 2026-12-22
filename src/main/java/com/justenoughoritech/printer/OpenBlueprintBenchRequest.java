@@ -6,7 +6,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -24,7 +24,7 @@ public record OpenBlueprintBenchRequest(PrinterLayout layout, Optional<Blueprint
     }
 
     public static final Type<OpenBlueprintBenchRequest> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "open_blueprint_bench"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "open_blueprint_bench"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, OpenBlueprintBenchRequest> CODEC = StreamCodec.of(
             (buf, req) -> {
@@ -57,7 +57,7 @@ public record OpenBlueprintBenchRequest(PrinterLayout layout, Optional<Blueprint
                 ? (settings.acceleratorCompatible() && request.layout().resolveAccelerator() != null)
                 : (settings.compatible() && request.layout().resolve(settings.maxSize()) != null);
         if (!valid) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_invalid"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.printer_invalid"), true);
             return;
         }
         var data = new BlueprintData(request.layout(), request.anchor(), request.name());

@@ -5,7 +5,7 @@ import com.google.gson.JsonParser;
 import com.justenoughoritech.printer.PrinterLayout;
 import com.justenoughoritech.sim.ReactorLayout;
 import com.mojang.serialization.JsonOps;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -180,7 +180,7 @@ final class LayoutToolsScreen extends Screen {
 
     @Override public boolean isPauseScreen() { return false; }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(0, 0, width, height, 0xA8101216);
         OritechTheme.panel(graphics, left, top, panelWidth, HEIGHT);
         OritechTheme.headerBar(graphics, left + 1, top + 1, panelWidth - 2, 18);
@@ -197,10 +197,9 @@ final class LayoutToolsScreen extends Screen {
         line(graphics, tr("layout_count"), x(0), top + 125, column * 3 + 2 * GAP, OritechTheme.TEXT_DARK);
         line(graphics, status, x(0), top + 188, inner,
                 error ? OritechTheme.STATUS_ALERT_DARK : OritechTheme.STATUS_OK_DARK);
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
 
-    private void line(GuiGraphicsExtractor graphics, Component label, int x, int y, int width, int color) {
+    private void line(GuiGraphics graphics, Component label, int x, int y, int width, int color) {
         textViewport.line(graphics, font, label, x, y, width, color, false);
     }
 }

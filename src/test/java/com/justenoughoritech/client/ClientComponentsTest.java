@@ -9,7 +9,6 @@ import com.justenoughoritech.sim.ReactorParts;
 import com.justenoughoritech.sim.ReactorSimulation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,14 +65,14 @@ class ClientComponentsTest {
     void clientRuntimeConfigHandlesAllCompatibilityStatesAndFieldMapping() {
         assertEquals(ClientRuntimeConfig.Compatibility.WAITING, ClientRuntimeConfig.compatibility());
         assertEquals(ReactorConfig.DEFAULT, ClientRuntimeConfig.config());
-        assertEquals("2.0.0-exp17", ClientRuntimeConfig.latestCompatible());
+        assertEquals("1.2.14", ClientRuntimeConfig.latestCompatible());
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
         // accept(null) must be ignored without wiping existing snapshot.
-        var exp12 = payload("2.0.0-exp12", true, 64, 2500, "");
-        ClientRuntimeConfig.accept(exp12);
+        var olderSnapshot = payload("1.2.10", true, 64, 2500, "");
+        ClientRuntimeConfig.accept(olderSnapshot);
         ClientRuntimeConfig.accept(null);
-        assertSame(exp12, ClientRuntimeConfig.snapshot());
+        assertSame(olderSnapshot, ClientRuntimeConfig.snapshot());
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
@@ -90,15 +89,15 @@ class ClientComponentsTest {
         assertTrue(cfg.safeMode());
         assertEquals(1200, cfg.safeModeCooldown());
 
-        // exp14 is also VERIFIED.
-        ClientRuntimeConfig.accept(payload("2.0.0-exp14", true, 14, 2000, ""));
+        // The server also verified this snapshot.
+        ClientRuntimeConfig.accept(payload("1.2.11", true, 14, 2000, ""));
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
         assertEquals(14, ClientRuntimeConfig.config().maxSize());
 
-        // Any server snapshot that passes all 14 SHA-256 physics fingerprints + config/blocks/recipes is VERIFIED.
-        ClientRuntimeConfig.accept(payload("2.0.0-exp16", true, 64, 2000, ""));
+        // Any server snapshot that passes the physics checks + config/blocks/recipes is VERIFIED.
+        ClientRuntimeConfig.accept(payload("1.2.12", true, 64, 2000, ""));
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
-        ClientRuntimeConfig.accept(payload("2.0.0-exp17", true, 64, 2000, ""));
+        ClientRuntimeConfig.accept(payload("1.2.13", true, 64, 2000, ""));
         assertEquals(ClientRuntimeConfig.Compatibility.VERIFIED, ClientRuntimeConfig.compatibility());
 
         // Runtime failure overrides compatibility and exposes runtimeIssue.
@@ -112,7 +111,7 @@ class ClientComponentsTest {
         assertNull(ClientRuntimeConfig.runtimeIssue());
 
         // Server-side incompatible payload falls back to ReactorConfig.DEFAULT and surfaces issue.
-        ClientRuntimeConfig.accept(payload("2.0.0-exp14", false, 14, 1500, "gui.just_enough_oritech.physics_changed"));
+        ClientRuntimeConfig.accept(payload("1.2.11", false, 14, 1500, "gui.just_enough_oritech.physics_changed"));
         assertEquals(ClientRuntimeConfig.Compatibility.INCOMPATIBLE, ClientRuntimeConfig.compatibility());
         assertEquals(ReactorConfig.DEFAULT, ClientRuntimeConfig.config());
         assertEquals("gui.just_enough_oritech.physics_changed", ClientRuntimeConfig.runtimeIssue());
@@ -131,7 +130,7 @@ class ClientComponentsTest {
         assertEquals(hot, SimulatorWidget.heatColor(Integer.MAX_VALUE));
 
         // Custom server maxHeat = 100: 64 COOL, 65 WARM, 99 WARM, 100 HOT
-        ClientRuntimeConfig.accept(payload("2.0.0-exp14", true, 64, 100, ""));
+        ClientRuntimeConfig.accept(payload("1.2.11", true, 64, 100, ""));
         assertEquals(cool, SimulatorWidget.heatColor(64));
         assertEquals(warm, SimulatorWidget.heatColor(65));
         assertEquals(warm, SimulatorWidget.heatColor(99));
@@ -182,7 +181,7 @@ class ClientComponentsTest {
         wb.cursorX = 9;
         wb.cursorZ = 9;
         wb.simulation = new ReactorSimulation(wb.layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         wb.running = true;
         wb.issue = "gui.just_enough_oritech.need_rod";
         wb.designStatus = Component.literal("old");
@@ -281,7 +280,7 @@ class ClientComponentsTest {
         // Uncooled rod stays RUNNING for >10 ticks: verifies exact speed stepping, !running no-op, and running stays true.
         wb.layout.set(1, 1, SINGLE);
         wb.simulation = new ReactorSimulation(wb.layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         wb.simulation.start();
         wb.running = false;
         wb.speed = 2;
@@ -295,7 +294,7 @@ class ClientComponentsTest {
         // Cooled rod ticks until steady automatically stops wb.running.
         wb.layout.set(1, 0, VENT);
         wb.simulation = new ReactorSimulation(wb.layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         wb.simulation.start();
         wb.running = true;
         wb.speed = 2;
@@ -305,7 +304,7 @@ class ClientComponentsTest {
 
         // Pause and reset clear running state cleanly.
         wb.simulation = new ReactorSimulation(wb.layout, ReactorConfig.DEFAULT,
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY);
+                new ReactorInputs.Fuel(null, 10_000), null);
         wb.simulation.start();
         wb.running = true;
         wb.pause();
@@ -337,7 +336,7 @@ class ClientComponentsTest {
 
         // ClientRuntimeConfig.accept() must invalidate workbench and cancel in-flight autoDesign!
         wb.designStatus = Component.literal("stale");
-        ClientRuntimeConfig.accept(payload("2.0.0-exp14", true, 64, 2000, ""));
+        ClientRuntimeConfig.accept(payload("1.2.11", true, 64, 2000, ""));
         assertTrue(flag.get(), "cancel flag must be set on server snapshot replacement");
         assertTrue(future.isCancelled(), "in-flight future must be cancelled");
         assertEquals(1, callbackCount.get(), "owner callback must receive null exactly once");
@@ -356,7 +355,7 @@ class ClientComponentsTest {
         assertNull(wb.simulation);
 
         // Incompatible server payload marks client INCOMPATIBLE, sets issue, and updates runtimeCheck.
-        var bad = payload("2.0.0-exp14", false, 64, 2000, "gui.just_enough_oritech.no_fuel");
+        var bad = payload("1.2.11", false, 64, 2000, "gui.just_enough_oritech.no_fuel");
         ClientRuntimeConfig.accept(bad);
         wb.refreshInputs();
         assertEquals("gui.just_enough_oritech.no_fuel", wb.issue);

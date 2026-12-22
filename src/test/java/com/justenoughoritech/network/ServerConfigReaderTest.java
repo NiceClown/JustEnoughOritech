@@ -1,20 +1,24 @@
 package com.justenoughoritech.network;
 
+import com.justenoughoritech.compat.OritechTestJar;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -22,9 +26,9 @@ class ServerConfigReaderTest {
 
     // --- Synthetic Oritech config schema fixtures ---
 
-    public static final class Exp12DefaultConfig {
-        public static final Supplier<Integer> maxSize = () -> 66;
-        public static final Supplier<Integer> rfPerPulse = () -> 128;
+    public static final class DefaultConfig {
+        public static final Supplier<Integer> maxSize = () -> 64;
+        public static final Supplier<Integer> rfPerPulse = () -> 64;
         public static final Supplier<Integer> absorberRate = () -> 16;
         public static final Supplier<Integer> ventBaseRate = () -> 4;
         public static final Supplier<Integer> ventRelativeRate = () -> 100;
@@ -33,9 +37,19 @@ class ServerConfigReaderTest {
         public static final Supplier<Integer> reactorMaxEnergyOutput = () -> 25_000;
         public static final Supplier<Boolean> safeMode = () -> false;
         public static final Supplier<Integer> safeModeCooldown = () -> 2400;
+        public static final Supplier<Integer> maxGateDist = () -> 10;
+        public static final Supplier<Double> bendFactor = () -> 2.5;
+        public static final Supplier<Integer> accelerationRFCost = () -> 10;
+        public static final Supplier<Long> acceleratorMotorRFCapacity = () -> 5_000_000L;
+        public static final Supplier<Integer> netherPortalRequiredSpeed = () -> 5000;
+        public static final Supplier<Integer> endPortalRequiredSpeed = () -> 10_000;
+        public static final Supplier<Integer> blackHoleRequiredSpeed = () -> 15_000;
+        public static final Supplier<Integer> collectorEnergyStorage = () -> 1_000_000;
+        public static final Supplier<Double> tachyonCollisionEnergyFactor = () -> 1.0;
+        public static final Supplier<Integer> blackHoleTachyonEnergy = () -> 50_000;
     }
 
-    public static final class FtbEvolution2Exp14Config {
+    public static final class CustomConfig {
         public static final Supplier<Integer> maxSize = () -> 16;
         public static final Supplier<Integer> rfPerPulse = () -> 38;
         public static final Supplier<Integer> absorberRate = () -> 16;
@@ -158,7 +172,13 @@ class ServerConfigReaderTest {
 
     // --- Synthetic recipe fixtures ---
 
-    public record SyntheticOritechRecipe(Object type, Object itemInputs, int time, Object fluidInput) {
+    public record SyntheticFluid(long amount) {
+        public boolean isEmpty() { return this == EMPTY_FLUID; }
+    }
+
+    private static final SyntheticFluid EMPTY_FLUID = new SyntheticFluid(0);
+
+    public record SyntheticOritechRecipe(Object type, Object getInputs, int getTime, Object getFluidInput) {
         public Object getType() { return type; }
     }
 
@@ -199,25 +219,25 @@ class ServerConfigReaderTest {
         private final Object type;
         public MalformedRecipeMissingTime(Object type) { this.type = type; }
         public Object getType() { return type; }
-        public List<?> itemInputs() { return List.of("oritech:uranium_pellet"); }
-        public Object fluidInput() { return Optional.empty(); }
+        public List<?> getInputs() { return List.of("oritech:uranium_pellet"); }
+        public Object getFluidInput() { return EMPTY_FLUID; }
     }
 
     public static final class MalformedRecipeStringDuration {
         private final Object type;
         public MalformedRecipeStringDuration(Object type) { this.type = type; }
         public Object getType() { return type; }
-        public List<?> itemInputs() { return List.of("oritech:uranium_pellet"); }
-        public Object time() { return "4000"; }
-        public Object fluidInput() { return Optional.empty(); }
+        public List<?> getInputs() { return List.of("oritech:uranium_pellet"); }
+        public Object getTime() { return "4000"; }
+        public Object getFluidInput() { return EMPTY_FLUID; }
     }
 
     // --- Tests ---
 
     @Test
     void maxInteriorSizeConvertsOuterMultiblockLimitWithoutUnderflow() {
-        assertEquals(64, ServerConfigReader.maxInteriorSize(66)); // ATM11 / Oritech default
-        assertEquals(14, ServerConfigReader.maxInteriorSize(16)); // FTB Evolution 2
+        assertEquals(62, ServerConfigReader.maxInteriorSize(64)); // Oritech 1.2.13
+        assertEquals(14, ServerConfigReader.maxInteriorSize(16));
         assertEquals(1, ServerConfigReader.maxInteriorSize(3));   // Minimum valid 3x3x3 outer -> 1x1x1 core
         assertEquals(0, ServerConfigReader.maxInteriorSize(2));   // Outer 2x2x2 has zero interior
         assertEquals(0, ServerConfigReader.maxInteriorSize(1));
@@ -228,12 +248,15 @@ class ServerConfigReaderTest {
     }
 
     @Test
-    void readConfigParsesExp12DefaultAndFtbEvolution2AndMixedHolders() throws Exception {
-        ServerConfigReader.ConfigValues exp12 = ServerConfigReader.readConfig(Exp12DefaultConfig.class);
-        assertEquals(new ServerConfigReader.ConfigValues(64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400), exp12);
+    void readConfigParsesDefaultCustomAndMixedHolders() throws Exception {
+        ServerConfigReader.ConfigValues defaults = ServerConfigReader.readConfig(DefaultConfig.class);
+        assertEquals(new ServerConfigReader.ConfigValues(62, 64, 16, 4, 100, 2000, 600, 25_000, false, 2400), defaults);
 
-        ServerConfigReader.ConfigValues ftb = ServerConfigReader.readConfig(FtbEvolution2Exp14Config.class);
-        assertEquals(new ServerConfigReader.ConfigValues(14, 38, 16, 4, 100, 4000, 400, 75_000, true, 0), ftb);
+        assertEquals(com.justenoughoritech.accel.AcceleratorConfig.DEFAULT,
+                ServerConfigReader.readAcceleratorConfig(DefaultConfig.class, false));
+
+        ServerConfigReader.ConfigValues custom = ServerConfigReader.readConfig(CustomConfig.class);
+        assertEquals(new ServerConfigReader.ConfigValues(14, 38, 16, 4, 100, 4000, 400, 75_000, true, 0), custom);
 
         ServerConfigReader.ConfigValues mixed = ServerConfigReader.readConfig(MixedHolderSchemaConfig.class);
         assertEquals(new ServerConfigReader.ConfigValues(32, 64, 12, 0, 50, 3000, 0, 100_000, true, 1200), mixed);
@@ -307,7 +330,7 @@ class ServerConfigReaderTest {
 
         // Soft UNVERIFIED: physics hash changed keeps compatible=true while marking reactorPhysicsVerified=false!
         ReactorConfigPayload unverified = ServerConfigReader.buildPayload(
-                "2.0.0-exp99", minValid, fuels, coolants, true, false);
+                "1.2.99", minValid, fuels, coolants, true, false);
         assertTrue(unverified.compatible(), "Unverified physics hash must NOT hard-block simulation");
         assertFalse(unverified.reactorPhysicsVerified());
         assertEquals("gui.just_enough_oritech.physics_unverified", unverified.compatibilityIssue());
@@ -330,9 +353,9 @@ class ServerConfigReaderTest {
                 new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000));
         var smallCoolants = List.of("minecraft:blue_ice", "minecraft:ice", "minecraft:packed_ice");
         ReactorConfigPayload normal = ServerConfigReader.buildPayload(
-                "2.0.0-exp14", values, smallFuels, smallCoolants, true, true);
+                "1.2.13", values, smallFuels, smallCoolants, true, true);
         assertTrue(normal.compatible());
-        assertEquals("2.0.0-exp14", normal.oritechVersion());
+        assertEquals("1.2.13", normal.oritechVersion());
         assertEquals(14, normal.maxSize());
         assertEquals(38, normal.rfPerPulse());
         assertEquals(16, normal.absorberRate());
@@ -355,7 +378,7 @@ class ServerConfigReaderTest {
             exactCoolants.add("mod:coolant_" + i);
         }
         ReactorConfigPayload exact = ServerConfigReader.buildPayload(
-                "2.0.0-exp14", values, exactFuels, exactCoolants, true, true);
+                "1.2.13", values, exactFuels, exactCoolants, true, true);
         assertEquals(ReactorConfigPayload.MAX_RESOURCES, exact.fuels().size());
         assertEquals(ReactorConfigPayload.MAX_RESOURCES, exact.coolants().size());
 
@@ -366,7 +389,7 @@ class ServerConfigReaderTest {
             manyFuels.add(new ReactorConfigPayload.FuelOption("mod:fuel_" + i, 100 + i));
             manyCoolants.add("mod:coolant_" + i);
         }
-        String longVersion = "2.0.0-exp15+git." + "a".repeat(80);
+        String longVersion = "1.2.13+git." + "a".repeat(80);
         ReactorConfigPayload capped = ServerConfigReader.buildPayload(
                 longVersion, values, manyFuels, manyCoolants, true, true);
         assertTrue(capped.compatible());
@@ -377,9 +400,26 @@ class ServerConfigReaderTest {
 
         assertEquals("unknown", ServerConfigReader.clampVersion(null));
         assertEquals("unknown", ServerConfigReader.clampVersion("   "));
-        assertEquals("2.0.0-exp14", ServerConfigReader.clampVersion("2.0.0-exp14"));
+        assertEquals("1.2.13", ServerConfigReader.clampVersion("1.2.13"));
         String exactMaxVersion = "v".repeat(ReactorConfigPayload.MAX_VERSION_LENGTH);
         assertEquals(exactMaxVersion, ServerConfigReader.clampVersion(exactMaxVersion));
+    }
+
+    @Test
+    void copiedEmptyFluidIngredientKeepsFuelAndCollisionRecipes() throws ReflectiveOperationException {
+        var copy = new SyntheticFluid(EMPTY_FLUID.amount());
+        assertFalse(copy.isEmpty());
+        var fuel = new SyntheticOritechRecipe("reactor", List.of("oritech:uranium_pellet"), 4000, copy);
+        assertEquals(List.of(new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000)),
+                ServerConfigReader.extractFuels(List.of(fuel), "reactor", item -> List.of(item.toString())));
+
+        var collision = new SyntheticCollisionRecipe("collision", List.of("a:first", "b:second"),
+                List.of("minecraft:diamond"), 500, copy);
+        var recipes = ServerConfigReader.extractCollisionRecipes(
+                List.of(java.util.Map.entry("mod:diamond", collision)), "collision",
+                item -> List.of(item.toString()), result -> new ServerConfigReader.OutputSpec(result.toString(), 1));
+        assertEquals(1, recipes.size());
+        assertEquals("minecraft:diamond", recipes.getFirst().outputId());
     }
 
     @Test
@@ -397,26 +437,26 @@ class ServerConfigReaderTest {
                 new PrivateSubclassRecipe(otherModType),
                 new HiddenOuter.NestedPublicRecipe(otherModType),
                 anonymousRecipe,
-                // Valid Oritech 2.0.0 recipes in intentionally unsorted order (including duration == 1 boundary)
-                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("oritech:small_uranium_pellet"), 400, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("oritech:plutonium_pellet"), 40_000, Optional.empty()),
+                // Valid Oritech 1.2.13 recipes in intentionally unsorted order (including duration == 1 boundary)
+                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("oritech:small_uranium_pellet"), 400, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("oritech:plutonium_pellet"), 40_000, EMPTY_FLUID),
                 new SyntheticOritechRecipe(reactorType, List.of("oritech:small_plutonium_pellet"), 4000, null),
-                new SyntheticOritechRecipe(reactorType, List.of("mod:min_duration"), 1, Optional.empty()),
+                new SyntheticOritechRecipe(reactorType, List.of("mod:min_duration"), 1, EMPTY_FLUID),
                 // Multi-item tag ingredient (expands to 2 valid items + ignored null/air/blank)
-                new SyntheticOritechRecipe(reactorType, List.of("#tag:custom_fuels"), 1200, Optional.empty()),
+                new SyntheticOritechRecipe(reactorType, List.of("#tag:custom_fuels"), 1200, EMPTY_FLUID),
                 // Duplicate uranium_pellet later in list must keep first duration (4000, not 9999)
-                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 9999, Optional.empty()),
+                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 9999, EMPTY_FLUID),
                 // Filtered cases:
-                new SyntheticOritechRecipe(pulverizerType, List.of("oritech:copper_ore"), 200, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, null, 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, "not_a_list", 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of(), 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("a:one", "a:two"), 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("a:zero_time"), 0, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("a:neg_time"), -100, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("a:fluid_optional"), 4000, Optional.of("water")),
-                new SyntheticOritechRecipe(reactorType, List.of("a:fluid_legacy"), 4000, "NonEmptyFluidStack")
+                new SyntheticOritechRecipe(pulverizerType, List.of("oritech:copper_ore"), 200, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, null, 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, "not_a_list", 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of(), 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("a:one", "a:two"), 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("a:zero_time"), 0, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("a:neg_time"), -100, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("a:requires_water"), 4000, new SyntheticFluid(1000)),
+                new SyntheticOritechRecipe(reactorType, List.of("a:one_unit_of_fluid"), 4000, new SyntheticFluid(1))
         );
 
         var fuels = ServerConfigReader.extractFuels(recipes, reactorType, raw -> {
@@ -458,7 +498,7 @@ class ServerConfigReaderTest {
 
     public static final class ValidTagContent {
         public static final TagKey<Item> REACTOR_COOLANT =
-                TagKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("oritech", "reactor_coolant_items"));
+                TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("oritech", "reactor_coolant_items"));
     }
 
     public static final class WrongTypeTagContent {
@@ -468,38 +508,44 @@ class ServerConfigReaderTest {
     public static final class MissingFieldTagContent {}
 
     public static final class ValidRecipeContent {
-        static final RecipeType<Recipe<?>> TYPE = new RecipeType<>() {};
-        public static final Supplier<RecipeType<Recipe<?>>> REACTOR = () -> TYPE;
+        public static final RecipeType<Recipe<?>> REACTOR = new RecipeType<>() {};
+        public static final RecipeType<Recipe<?>> PARTICLE_COLLISION = new RecipeType<>() {};
     }
 
     public static final class NonRecipeTypeRecipeContent {
-        public static final Supplier<String> REACTOR = () -> "not_a_recipe_type";
-    }
-
-    public static final class NonSupplierRecipeContent {
-        public static final String REACTOR = "not_a_supplier";
+        public static final String REACTOR = "not_a_recipe_type";
     }
 
     public static final class MissingFieldRecipeContent {}
 
     @Test
+    void realJarHasBlockStatesForBothMachines() throws IOException {
+        try (var zip = new ZipFile(OritechTestJar.require().toFile())) {
+            Predicate<ResourceLocation> hasState = id ->
+                    zip.getEntry("assets/" + id.getNamespace() + "/blockstates/" + id.getPath() + ".json") != null;
+            assertTrue(ServerConfigReader.hasRequiredBlocks(hasState));
+            assertTrue(ServerConfigReader.hasRequiredAcceleratorBlocks(hasState));
+        }
+    }
+
+    @Test
     void hasRequiredBlocksChecksEveryRequiredOritechBlockAndNamespace() {
         assertEquals(10, ServerConfigReader.REQUIRED_BLOCKS.size());
-        Set<Identifier> all = new HashSet<>();
+        Set<ResourceLocation> all = new HashSet<>();
         for (String id : ServerConfigReader.REQUIRED_BLOCKS) {
-            all.add(Identifier.fromNamespaceAndPath("oritech", id));
+            all.add(ResourceLocation.fromNamespaceAndPath("oritech", id));
         }
         assertTrue(ServerConfigReader.hasRequiredBlocks(all::contains));
 
         // Removing any single required block must return false
         for (String id : ServerConfigReader.REQUIRED_BLOCKS) {
-            Set<Identifier> missingOne = new HashSet<>(all);
-            missingOne.remove(Identifier.fromNamespaceAndPath("oritech", id));
+            Set<ResourceLocation> missingOne = new HashSet<>(all);
+            missingOne.remove(ResourceLocation.fromNamespaceAndPath("oritech", id));
             assertFalse(ServerConfigReader.hasRequiredBlocks(missingOne::contains),
                     "Expected false when missing oritech:" + id);
 
             // Wrong namespace must not satisfy the check
-            missingOne.add(Identifier.fromNamespaceAndPath("minecraft", id));
+            missingOne.add(ResourceLocation.fromNamespaceAndPath("minecraft", id));
             assertFalse(ServerConfigReader.hasRequiredBlocks(missingOne::contains),
                     "Wrong namespace minecraft:" + id + " must not satisfy oritech:" + id);
         }
@@ -532,14 +578,14 @@ class ServerConfigReaderTest {
     }
 
     @Test
-    void readReactorRecipeTypeValidatesSupplierAndRecipeTypeContract() throws Exception {
+    void readRecipeTypesUsesDirectOritechFields() throws Exception {
         Optional<RecipeType<?>> type = ServerConfigReader.readReactorRecipeType(ValidRecipeContent.class);
         assertTrue(type.isPresent());
-        assertSame(ValidRecipeContent.TYPE, type.get());
+        assertSame(ValidRecipeContent.REACTOR, type.get());
+        assertSame(ValidRecipeContent.PARTICLE_COLLISION,
+                ServerConfigReader.readCollisionRecipeType(ValidRecipeContent.class).orElseThrow());
 
         assertTrue(ServerConfigReader.readReactorRecipeType(NonRecipeTypeRecipeContent.class).isEmpty());
-        assertThrows(IllegalStateException.class,
-                () -> ServerConfigReader.readReactorRecipeType(NonSupplierRecipeContent.class));
         assertThrows(NoSuchFieldException.class,
                 () -> ServerConfigReader.readReactorRecipeType(MissingFieldRecipeContent.class));
     }
@@ -549,8 +595,8 @@ class ServerConfigReaderTest {
         Object reactorType = new Object();
         List<Object> recipes = Arrays.asList(
                 null,
-                new SyntheticOritechRecipe(reactorType, List.of("null_ids"), 4000, Optional.empty()),
-                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 4000, Optional.empty())
+                new SyntheticOritechRecipe(reactorType, List.of("null_ids"), 4000, EMPTY_FLUID),
+                new SyntheticOritechRecipe(reactorType, List.of("oritech:uranium_pellet"), 4000, EMPTY_FLUID)
         );
         var fuels = ServerConfigReader.extractFuels(recipes, reactorType,
                 raw -> "null_ids".equals(raw) ? null : List.of(raw.toString()));
@@ -558,7 +604,7 @@ class ServerConfigReaderTest {
     }
 
     public record SyntheticCollisionRecipe(
-            Object type, Object itemInputs, Object itemResults, int time, Object fluidInput
+            Object type, Object getInputs, Object getResults, int getTime, Object getFluidInput
     ) {
         public Object getType() { return type; }
     }
@@ -571,25 +617,25 @@ class ServerConfigReaderTest {
         var entries = List.<java.util.Map.Entry<String, Object>>of(
                 java.util.Map.entry("bhc:blue_heart_oritech", new SyntheticCollisionRecipe(
                         collisionType, List.of("bhc:yellow_heart_melted", "bhc:green_heart_melted"),
-                        List.of("bhc:blue_heart:1"), 10_000, Optional.empty())),
+                        List.of("bhc:blue_heart:1"), 10_000, EMPTY_FLUID)),
                 java.util.Map.entry("kubejs:hyper_core", new SyntheticCollisionRecipe(
                         collisionType, List.of("#c:ingots/steel", "oritech:fluxite"),
-                        List.of("kubejs:hyper_core:4"), 25_000, Optional.empty())),
+                        List.of("kubejs:hyper_core:4"), 25_000, EMPTY_FLUID)),
                 // Filtered: 3 inputs (impossible in 2-beam collider)
                 java.util.Map.entry("mod:three_inputs", new SyntheticCollisionRecipe(
                         collisionType, List.of("a:1", "a:2", "a:3"),
-                        List.of("mod:out:1"), 500, Optional.empty())),
-                // Filtered: non-empty fluidInput (tryCraftResult always passes FluidStack.EMPTY)
+                        List.of("mod:out:1"), 500, EMPTY_FLUID)),
+                // Filtered: non-empty getFluidInput (tryCraftResult always passes FluidStack.EMPTY)
                 java.util.Map.entry("mod:requires_fluid", new SyntheticCollisionRecipe(
                         collisionType, List.of("a:1", "a:2"),
-                        List.of("mod:out:1"), 500, Optional.of("minecraft:water"))),
+                        List.of("mod:out:1"), 500, new SyntheticFluid(1000))),
                 // Filtered: throwing broken custom ingredient must NOT abort remaining valid recipes!
                 java.util.Map.entry("mod:broken_tag", new SyntheticCollisionRecipe(
                         collisionType, List.of("THROW_ME", "a:2"),
-                        List.of("mod:out:1"), 500, Optional.empty())),
+                        List.of("mod:out:1"), 500, EMPTY_FLUID)),
                 java.util.Map.entry("mod:other_machine", new SyntheticCollisionRecipe(
                         otherType, List.of("a:1", "a:2"),
-                        List.of("mod:out:1"), 500, Optional.empty()))
+                        List.of("mod:out:1"), 500, EMPTY_FLUID))
         );
 
         var recipes = ServerConfigReader.extractCollisionRecipes(
@@ -597,7 +643,7 @@ class ServerConfigReaderTest {
                 collisionType,
                 raw -> {
                     if ("THROW_ME".equals(raw)) throw new IllegalStateException("Unbound custom tag");
-                    if ("#c:ingots/steel".equals(raw)) return List.of("oritech:steel_ingot", "ftbmaterials:steel_ingot");
+                    if ("#c:ingots/steel".equals(raw)) return List.of("oritech:steel_ingot", "custommaterials:steel_ingot");
                     return List.of(raw.toString());
                 },
                 raw -> {
@@ -636,9 +682,36 @@ class ServerConfigReaderTest {
     }
 
     @Test
+    void snapshotPreservesIndependentMachineCompatibility() throws ReflectiveOperationException {
+        var config = ServerConfigReader.readConfig(DefaultConfig.class);
+        var accel = ServerConfigReader.readAcceleratorConfig(DefaultConfig.class, false);
+        var recipes = List.of(new ReactorConfigPayload.CollisionRecipe("oritech:particle/heavy_core",
+                List.of("minecraft:reinforced_deepslate"), List.of("oritech:duratium_dust"),
+                "minecraft:heavy_core", 1, 8000));
+        var fuels = List.of(new ReactorConfigPayload.FuelOption("oritech:uranium_pellet", 4000));
+        var coolants = List.of("minecraft:ice");
+        var verified = PhysicsCompatibility.Status.VERIFIED;
+        var snapshot = ServerConfigReader.buildPayload("1.2.13", config, fuels, coolants, true, verified,
+                ServerConfigReader.buildAcceleratorSnapshot(accel, recipes, true, verified));
+        assertTrue(snapshot.compatible() && snapshot.reactorPhysicsVerified());
+        assertTrue(snapshot.acceleratorCompatible() && snapshot.acceleratorPhysicsVerified());
+        assertEquals(recipes, snapshot.collisionRecipes());
+        assertFalse(snapshot.acceleratorConfig().bendTripleMin());
+
+        var partial = ServerConfigReader.buildPayload("1.2.13", config, fuels, coolants, true,
+                PhysicsCompatibility.Status.MISSING_API,
+                ServerConfigReader.buildAcceleratorSnapshot(accel, recipes, true, PhysicsCompatibility.Status.UNVERIFIED_HASH));
+        assertFalse(partial.compatible());
+        assertTrue(partial.acceleratorCompatible());
+        assertFalse(partial.acceleratorPhysicsVerified());
+        assertEquals("gui.just_enough_oritech.physics_unverified", partial.acceleratorIssue());
+        assertEquals(recipes, partial.collisionRecipes());
+    }
+
+    @Test
     void buildPayloadWithNullListsMarksNoFuelAndEmptyLists() {
         var values = new ServerConfigReader.ConfigValues(64, 128, 16, 4, 100, 2000, 600, 25_000, false, 2400);
-        ReactorConfigPayload payload = ServerConfigReader.buildPayload("2.0.0-exp14", values, null, null, true, true);
+        ReactorConfigPayload payload = ServerConfigReader.buildPayload("1.2.13", values, null, null, true, true);
         assertFalse(payload.compatible());
         assertEquals("gui.just_enough_oritech.no_fuel", payload.compatibilityIssue());
         assertTrue(payload.fuels().isEmpty());

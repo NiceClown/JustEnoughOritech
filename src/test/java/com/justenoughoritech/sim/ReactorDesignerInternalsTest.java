@@ -1,6 +1,5 @@
 package com.justenoughoritech.sim;
 
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -17,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Direct unit tests for ReactorDesigner's internal comparators, shortlist, geometry, and refinement seams. */
 class ReactorDesignerInternalsTest {
-    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000);
+    private static final ReactorInputs.Fuel FUEL = new ReactorInputs.Fuel(null, 10_000);
     private static final ReactorParts.Part EMPTY = ReactorParts.Part.EMPTY;
     private static final ReactorParts.Part SINGLE = part("test:single", ReactorParts.Kind.ROD, 1, 1);
     private static final ReactorParts.Part DOUBLE = part("test:double", ReactorParts.Kind.ROD, 2, 4);
@@ -189,7 +188,7 @@ class ReactorDesignerInternalsTest {
         var uncooled = box(2, 1, 1);
         uncooled.set(0, 0, SINGLE);
         uncooled.set(1, 0, REFLECTOR);
-        var simUncooled = new ReactorSimulation(uncooled, cfg, FUEL, ItemStack.EMPTY);
+        var simUncooled = new ReactorSimulation(uncooled, cfg, FUEL, null);
         assertTrue(ReactorDesigner.thermallyImpossible(simUncooled, uncooled, cfg, normal));
         assertFalse(ReactorDesigner.thermallyImpossible(simUncooled, uncooled, cfg, aggressive));
 
@@ -201,12 +200,12 @@ class ReactorDesignerInternalsTest {
         threeVents.set(0, 1, VENT);
         threeVents.set(2, 1, VENT);
         threeVents.set(1, 0, VENT);
-        var sim3v = new ReactorSimulation(threeVents, cfg, FUEL, ItemStack.EMPTY);
+        var sim3v = new ReactorSimulation(threeVents, cfg, FUEL, null);
         assertTrue(ReactorDesigner.thermallyImpossible(sim3v, threeVents, cfg, normal));
 
         // Adding 1 absorber touching QUAD raises max cooling from 72 to 82 >= 76.
         threeVents.set(1, 2, ABSORBER);
-        var sim3v1a = new ReactorSimulation(threeVents, cfg, FUEL, ItemStack.EMPTY);
+        var sim3v1a = new ReactorSimulation(threeVents, cfg, FUEL, null);
         assertFalse(ReactorDesigner.thermallyImpossible(sim3v1a, threeVents, cfg, normal));
 
         // Under CAUTIOUS (65% -> maxHeat=1300): 1 vent removes 1300/100 + 4 = 17.
@@ -219,7 +218,7 @@ class ReactorDesignerInternalsTest {
         isolatedAbsorber.set(1, 0, VENT); // 24
         isolatedAbsorber.set(0, 1, VENT); // 24 (total 48)
         isolatedAbsorber.set(2, 2, ABSORBER); // adjacent to nothing -> 0
-        var simIso = new ReactorSimulation(isolatedAbsorber, cfg, FUEL, ItemStack.EMPTY);
+        var simIso = new ReactorSimulation(isolatedAbsorber, cfg, FUEL, null);
         assertTrue(ReactorDesigner.thermallyImpossible(simIso, isolatedAbsorber, cfg, normal));
     }
 
@@ -237,7 +236,7 @@ class ReactorDesignerInternalsTest {
         assertEquals(ReactorDesigner.shapeCost(4, 5, 3), ReactorDesigner.shapeCost(box(4, 5, 3)), 1e-6);
 
         // rodPower
-        assertEquals(128 * 12 * 5L, ReactorDesigner.rodPower(ReactorConfig.DEFAULT, QUAD, 5));
+        assertEquals(64 * 12 * 5L, ReactorDesigner.rodPower(ReactorConfig.DEFAULT, QUAD, 5));
         assertEquals(1L, ReactorDesigner.rodPower(ReactorConfig.DEFAULT, EMPTY, 5));
 
         // centeredAxis symmetry and bounds
@@ -407,7 +406,7 @@ class ReactorDesignerInternalsTest {
 
         var req = new ReactorDesigner.Request(0, ReactorDesigner.Risk.NORMAL,
                 Set.of("test:single", "test:double", "test:quad"), false, ReactorDesigner.CoolingMode.AUTO);
-        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, req, budget(), false);
+        var search = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null, req, budget(), false);
         search.tryLayout(seedLayout.copy());
         assertNotNull(search.best);
         long beforeExport = search.best.exportRate();
@@ -428,7 +427,7 @@ class ReactorDesignerInternalsTest {
         pipeSeed.set(0, 2, VENT);
         pipeSeed.set(2, 2, VENT);
 
-        var localSearch = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, req, budget(), false);
+        var localSearch = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null, req, budget(), false);
         localSearch.tryLayout(pipeSeed.copy());
         assertNotNull(localSearch.best);
         long pipeBefore = localSearch.best.exportRate();
@@ -438,7 +437,7 @@ class ReactorDesignerInternalsTest {
 
         // Null / exhausted guard in refineBest and localSearch
         var exhaustedBudget = new ReactorDesigner.Budget(0, System.nanoTime() + 1_000_000_000L, () -> false);
-        var exhaustedSearch = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, ItemStack.EMPTY, req, exhaustedBudget, false);
+        var exhaustedSearch = ReactorDesigner.Search.forRefinement(ReactorConfig.DEFAULT, FUEL, null, req, exhaustedBudget, false);
         ReactorDesigner.refineBest(null, List.of(SINGLE), VENT, ABSORBER, PIPE, REFLECTOR, exhaustedSearch);
         ReactorDesigner.localSearch(List.of(SINGLE), VENT, ABSORBER, REFLECTOR, exhaustedSearch);
         assertNull(exhaustedSearch.best);

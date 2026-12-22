@@ -6,7 +6,7 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Rotation;
 import org.junit.jupiter.api.Test;
 
@@ -34,8 +34,8 @@ class PrinterPacketsAndInspectionTest {
                 new BlockPos(13, 65, -28),
                 true,
                 List.of(
-                        new PrinterReport.Missing(Identifier.fromNamespaceAndPath("oritech", "reactor_wall"), 42),
-                        new PrinterReport.Missing(Identifier.fromNamespaceAndPath("oritech", "reactor_rod"), 6)
+                        new PrinterReport.Missing(ResourceLocation.fromNamespaceAndPath("oritech", "reactor_wall"), 42),
+                        new PrinterReport.Missing(ResourceLocation.fromNamespaceAndPath("oritech", "reactor_rod"), 6)
                 ));
         var b1 = buf();
         PrinterReport.CODEC.encode(b1, withObstruction);
@@ -65,7 +65,7 @@ class PrinterPacketsAndInspectionTest {
     void printerReportCodecEnforcesMissingCountBoundary64() {
         var atLimit = new ArrayList<PrinterReport.Missing>();
         for (int i = 0; i < 64; i++) {
-            atLimit.add(new PrinterReport.Missing(Identifier.fromNamespaceAndPath("test", "item_" + i), i + 1));
+            atLimit.add(new PrinterReport.Missing(ResourceLocation.fromNamespaceAndPath("test", "item_" + i), i + 1));
         }
         var report64 = new PrinterReport(BlockPos.ZERO, BlockPos.ZERO, null, false, atLimit);
         var b64 = buf();
@@ -86,8 +86,8 @@ class PrinterPacketsAndInspectionTest {
     @Test
     void blueprintDataAndRequestsCodecRoundTripAnchoredAndUnanchored() {
         var layout = new PrinterLayout(2, 3, 2, 2,
-                List.of("oritech:reactor_rod", "", "oritech:reactor_heat_vent", "", "", ""));
-        var dim = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+                List.of("oritech:reactor_rod", "", "oritech:reactor_vent", "", "", ""));
+        var dim = ResourceLocation.fromNamespaceAndPath("minecraft", "overworld");
         var pos = new BlockPos(-123, 72, 456);
 
         var unanchored = new BlueprintData(layout, Optional.empty());

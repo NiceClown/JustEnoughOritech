@@ -1,4 +1,40 @@
-# Compatibility & Performance Comparison: Default Oritech vs. FTB Evolution 2 (`v1.12.0`)
+# Minecraft 1.21.1 port verification
+
+Just Enough Oritech 1.1.1 by **NiceClown**. Tests used Java 21, Minecraft 1.21.1 and NeoForge 21.1.262. The original Minecraft 26.1.2 benchmarks follow in a separate section.
+
+Both Gradle builds passed all 214 tests with zero skips, once with the Oritech 1.2.13 fixture and once with 1.2.14.
+
+## Game clients
+
+| Oritech | Client viewers | Coverage |
+| --- | --- | --- |
+| 1.2.13 | EMI 1.1.24+1.21.1 alone | Reactor editing, accelerator, guide, Simple and Advanced modes, return navigation |
+| 1.2.13 | JEI 19.44.0.403 alone | Same editing and navigation checks |
+| 1.2.14 | EMI alone | Both controller lookups, editing, simulation, both accelerator modes, projection, printer, changed reactor config, packaged JAR in survival |
+| 1.2.14 | EMI and JEI | Packaged JAR, both controller lookups, simulation, both accelerator modes, projection, 117-block creative print |
+
+The live smoke tests ran in isolated flat worlds using the integrated server. A local test driver sent NeoForge mouse events at the rendered widget positions and checked the resulting state. It opened the printer menu and inserted a written blueprint through the menu slot on the server. The driver is excluded from the mod JAR. Dedicated multiplayer and large modpacks have not been tested on this branch.
+
+- Both simulators reported verified physics. The server supplied four fuel entries and eleven collision recipes.
+- With EMI, each controller had one JEO page indexed by input and output. Both left-click placement and right-click removal worked. Changing the reactor width from 3 to 4 preserved interaction.
+- One single rod with an interior height of three produced 192 RF/t at `rfPerPulse = 64` and 231 RF/t at `77`. The test config was restored afterwards.
+- The world projection could be cancelled. The printer waited for redstone and completed all 117 placements on a clear site.
+- In survival the powered printer stopped at 0/117 with no supplies. It consumed ten blocks from an adjacent chest and 107 from the owner inventory and finished at 117/117. Both inventories were empty afterwards.
+- EMI development mode logged untranslated tags. With JEI also present, EMI logged duplicate IDs under `jei:/c/` and `jei:/minecraft/`. No duplicate JEO entries appeared in the controller queries.
+
+## Reproducing checks
+
+Run `./gradlew build -Djeo.oritech.jar=/absolute/path/to/oritech.jar` once per Oritech fixture. Use the 1.21.1 NeoForge JAR of Oritech 1.2.13 or 1.2.14. Tests that inspect Oritech bytecode or assets require a fixture. You can also set `JEO_ORITECH_JAR`.
+
+For interactive checks put Oritech and its dependencies in `run/mods`. The test environment used Architectury 13.0.11, Athena 4.0.6 and GeckoLib 4.9.3. Jade 15.10.6 was present in the development client and absent from the separate packaged-JAR client. Start the game with `./gradlew runClient -Pviewer=emi`, `-Pviewer=jei` or `-Pviewer=both`. Avoid adding another copy of those viewers to the mods directory. On Windows use `.\gradlew.bat`.
+
+Open a flat creative world, press **K**, increase the core width, choose a rod and place it. Start the simulation, remove the rod with right-click, open Accelerator, start the guide and toggle Advanced. Return to Reactor and write a blueprint containing a rod. Check the projection with **R**, **Y** and **N**. Insert the blueprint into an unpowered printer with clear space above, then supply redstone and compare the result with the material list.
+
+---
+
+# Historical benchmarks for Minecraft 26.1.2
+
+## Compatibility & Performance Comparison: Default Oritech vs. FTB Evolution 2 (`v1.12.0`)
 
 This document summarizes automated static audits and live in-game verification of **Just Enough Oritech** running on **Oritech `2.0.0-exp16`** (`Minecraft 26.1.2` / `NeoForge 26.1.2.130`) across two environments:
 

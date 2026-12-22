@@ -1,4 +1,5 @@
 {
+  "config.jade.plugin_just_enough_oritech.reactor_printer": "3D-принтер Oritech",
   "gui.just_enough_oritech.layout_tools": "Схема",
   "gui.just_enough_oritech.layout_tools_title": "Настройка схемы реактора",
   "gui.just_enough_oritech.layout_current": "Ядро: %s × %s × %s | Лимит: %s по каждой оси",
@@ -153,7 +154,7 @@
   "gui.just_enough_oritech.printer_model": "Модель реактора",
   "gui.just_enough_oritech.printer_model_drag": "ЛКМ — вращение 360° • Колёсико — зум • ПКМ — сброс",
   "gui.just_enough_oritech.printer_model_empty": "Вставьте чертёж реактора, чтобы увидеть 3D-модель.",
-  "gui.just_enough_oritech.printer_help.design": "1. Открой симулятор в JEI (%s) и создай схему реактора.",
+  "gui.just_enough_oritech.printer_help.design": "1. Открой симулятор (%s) и создай схему реактора.",
   "gui.just_enough_oritech.printer_help.anchor": "2. Опционально: нажми «Превью», наведись в мире и закрепи (%s).",
   "gui.just_enough_oritech.printer_help.write": "3. Нажми «Записать», положи бумагу в слот верстака и забери чертёж.",
   "gui.just_enough_oritech.printer_help.slot": "4. Вставь чертёж в этот принтер (по умолчанию — над верхней гранью).",
@@ -200,7 +201,7 @@
   "gui.just_enough_oritech.face.west": "Запад",
   "gui.just_enough_oritech.face.east": "Восток",
   "gui.just_enough_oritech.printer_no_job_hint": "Вставьте чертёж реактора в верхний слот слева, чтобы настроить и начать печать.",
-  "gui.just_enough_oritech.printer_slot_tip": "Слот чертежа: вставьте чертёж реактора из JEI",
+  "gui.just_enough_oritech.printer_slot_tip": "Слот чертежа: вставьте чертёж из симулятора",
   "gui.just_enough_oritech.printer_orient_badge": "%s° | Контр.: %s",
   "gui.just_enough_oritech.printer_orient_mirrored": "%s° Отр. | Контр.: %s",
   "gui.just_enough_oritech.printer_origin": "Угол: %s, %s, %s",
@@ -352,7 +353,7 @@
   "gui.just_enough_oritech.printer_tip.mode": "Переключить режим между Стройкой и обратным Разбором",
   "gui.just_enough_oritech.printer_dismantle_hint": "Режим разбора: безопасно разбирает реактор с конца.",
   "gui.just_enough_oritech.printer_dismantle_storage": "Разобранные блоки попадают в соседние сундуки или к владельцу.",
-  "gui.just_enough_oritech.printer_jei_lookup": "Нажми, чтобы открыть рецепт в JEI",
+  "gui.just_enough_oritech.printer_jei_lookup": "Нажми, чтобы открыть рецепт в JEI или EMI",
   "gui.just_enough_oritech.jade.core": "Реактор %s×%s×%s",
   "gui.just_enough_oritech.jade.missing": "Не хватает: %s ×%s",
   "gui.just_enough_oritech.jade.speed_eta": "Скорость: %s бл./т • ~%s",
@@ -718,7 +719,7 @@
   "gui.just_enough_oritech.accel.astra.input": "%s · Выбрасыватель над контроллером",
   "gui.just_enough_oritech.accel.astra.input_manual": "%s · Собери подачу предметов вручную",
   "gui.just_enough_oritech.accel.astra.focus_tip": "ЛКМ — приблизить",
-  "gui.just_enough_oritech.accel.astra.jei_tip": "ПКМ — рецепты JEI",
+  "gui.just_enough_oritech.accel.astra.jei_tip": "ПКМ — рецепты JEI или EMI",
   "gui.just_enough_oritech.accel.astra.hint": "Нажми на метку для приближения",
   "gui.just_enough_oritech.accel.astra.inputs": "Нажми предмет",
   "gui.just_enough_oritech.accel.astra.no_layout": "Выбери цель и вариант схемы для расчёта нового кольца.",
@@ -782,5 +783,5 @@
   "gui.just_enough_oritech.accel.astra.advanced": "Расширенный",
   "gui.just_enough_oritech.accel.astra.start_both": "Активируй оба выбрасывателя одновременно.",
   "gui.just_enough_oritech.accel.astra.return": "К схеме",
-  "gui.just_enough_oritech.accel.astra.view_inputs": "Нажми на ингредиент, чтобы найти его вход. ПКМ откроет рецепты JEI."
+  "gui.just_enough_oritech.accel.astra.view_inputs": "Нажми на ингредиент, чтобы найти его вход. ПКМ откроет рецепты JEI или EMI."
 }

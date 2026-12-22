@@ -7,10 +7,8 @@ import com.justenoughoritech.accel.AcceleratorRedstoneGuide;
 import com.justenoughoritech.accel.AcceleratorSimulation;
 import com.justenoughoritech.network.ReactorConfigPayload;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -279,8 +277,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        int key = event.key();
+    public boolean keyPressed(int key, int scanCode, int modifiers) {
         if (key == GLFW.GLFW_KEY_ESCAPE) {
             onClose();
             return true;
@@ -312,7 +309,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
                 return true;
             }
         }
-        return super.keyPressed(event);
+        return super.keyPressed(key, scanCode, modifiers);
     }
 
     @Override
@@ -320,7 +317,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
         if (viewMode == ViewMode.DETAILED) {
             int vx = cardsViewportX(), vy = cardsViewportY(), vw = cardsViewportW(), vh = cardsViewportH();
             if (dy != 0 && mx >= vx && mx < vx + vw && my >= vy && my < vy + vh) {
-                int step = (minecraft != null && minecraft.hasShiftDown()) ? 44 : 20;
+                int step = Screen.hasShiftDown() ? 44 : 20;
                 scrollPx = clampScroll(scrollPx + (dy < 0 ? step : -step), lastContentH, Math.max(1, vh - 6));
                 return true;
             }
@@ -329,36 +326,36 @@ public final class AcceleratorRedstoneScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (viewMode == ViewMode.DETAILED && event.button() == 0) {
+    public boolean mouseClicked(double x, double y, int button) {
+        if (viewMode == ViewMode.DETAILED && button == 0) {
             int vx = cardsViewportX(), vy = cardsViewportY(), vw = cardsViewportW(), vh = cardsViewportH();
             int innerH = Math.max(1, vh - 6);
-            if (lastContentH > innerH && event.x() >= vx + vw - 9 && event.x() < vx + vw
-                    && event.y() >= vy && event.y() < vy + vh) {
+            if (lastContentH > innerH && x >= vx + vw - 9 && x < vx + vw
+                    && y >= vy && y < vy + vh) {
                 draggingScrollbar = true;
-                updateScrollFromMouseY(event.y());
+                updateScrollFromMouseY(y);
                 return true;
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(x, y, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (draggingScrollbar && event.button() == 0) {
-            updateScrollFromMouseY(event.y());
+    public boolean mouseDragged(double x, double y, int button, double dragX, double dragY) {
+        if (draggingScrollbar && button == 0) {
+            updateScrollFromMouseY(y);
             return true;
         }
-        return super.mouseDragged(event, dragX, dragY);
+        return super.mouseDragged(x, y, button, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (draggingScrollbar && event.button() == 0) {
+    public boolean mouseReleased(double x, double y, int button) {
+        if (draggingScrollbar && button == 0) {
             draggingScrollbar = false;
             return true;
         }
-        return super.mouseReleased(event);
+        return super.mouseReleased(x, y, button);
     }
 
     private void updateScrollFromMouseY(double my) {
@@ -388,7 +385,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         if (cachedContentMethod != method) rebuildContent();
 
         g.fill(0, 0, width, height, 0xAC101216);
@@ -416,10 +413,8 @@ public final class AcceleratorRedstoneScreen extends Screen {
             drawComparatorTable(g, left + RIGHT_COL_X_OFF, top + BODY_TOP_OFF, RIGHT_COL_W, BODY_H, mouseX, mouseY, pendingTooltip);
         }
 
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
-
         if (!pendingTooltip.isEmpty()) {
-            g.setComponentTooltipForNextFrame(font, pendingTooltip, mouseX, mouseY);
+            setTooltipForNextRenderPass(pendingTooltip.stream().map(Component::getVisualOrderText).toList());
         }
     }
 
@@ -444,7 +439,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
         return Math.clamp(scrollPx, 0, maxScroll);
     }
 
-    private void drawFlowBanner(GuiGraphicsExtractor g, int x, int y, int w, int h,
+    private void drawFlowBanner(GuiGraphics g, int x, int y, int w, int h,
                                 int mx, int my, List<Component> tipOut) {
         OritechTheme.inset(g, x, y, w, h);
         int boxY = y + 3;
@@ -542,21 +537,21 @@ public final class AcceleratorRedstoneScreen extends Screen {
         return tr("accel.rs.banner_tip_filter_lectern", guide.triggerComparatorLevel(), guide.lecternPageOf15());
     }
 
-    private void drawNode(GuiGraphicsExtractor g, int x, int y, int w, int h, int accent, Component line1, Component line2) {
+    private void drawNode(GuiGraphics g, int x, int y, int w, int h, int accent, Component line1, Component line2) {
         g.fill(x, y, x + w, y + h, 0xFF1A1E24);
         g.fill(x, y, x + w, y + 2, accent);
-        g.outline(x, y, w, h, 0xFF3E4652);
+        g.renderOutline(x, y, w, h, 0xFF3E4652);
         int l1y = h <= 22 ? y + 2 : y + 3;
         int l2y = h <= 22 ? y + 12 : y + 13;
         text.line(g, font, line1, x + 3, l1y, w - 6, OritechTheme.TEXT_LIGHT, true);
         text.line(g, font, line2, x + 3, l2y, w - 6, accent, true);
     }
 
-    private void drawArrow(GuiGraphicsExtractor g, int x, int y, int w) {
+    private void drawArrow(GuiGraphics g, int x, int y, int w) {
         text.line(g, font, Component.literal("→"), x, y, w, OritechTheme.CYAN_BRIGHT, true);
     }
 
-    private void drawCompactCheatSheet(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    private void drawCompactCheatSheet(GuiGraphics g, int x, int y, int w, int h) {
         OritechTheme.inset(g, x, y, w, h);
         int rowH = cachedCompactRows.size() >= 6 ? 12 : 13;
         int ry = y + 4;
@@ -569,11 +564,11 @@ public final class AcceleratorRedstoneScreen extends Screen {
                 g.fill(x + 2, ry - 1, x + w - 2, ry + rowH - 1, 0x16FFFFFF);
             }
             if (!row.icon().isEmpty()) {
-                pose.pushMatrix();
-                pose.translate(x + 5, ry - 1);
-                pose.scale(0.75f, 0.75f);
-                g.fakeItem(row.icon(), 0, 0);
-                pose.popMatrix();
+                pose.pushPose();
+                pose.translate(x + 5, ry - 1, 0);
+                pose.scale(0.75f, 0.75f, 1);
+                g.renderFakeItem(row.icon(), 0, 0);
+                pose.popPose();
             }
             text.line(g, font, row.text(), textX, ry + 1, textW, row.color(), false);
             ry += rowH;
@@ -937,7 +932,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
         return new GuideCard(OritechTheme.CYAN_BRIGHT, icons, title, lines);
     }
 
-    private void drawCardsPanel(GuiGraphicsExtractor g, int vx, int vy, int vw, int vh) {
+    private void drawCardsPanel(GuiGraphics g, int vx, int vy, int vw, int vh) {
         OritechTheme.inset(g, vx, vy, vw, vh);
         int innerX = vx + 4;
         int innerY = vy + 3;
@@ -1004,10 +999,10 @@ public final class AcceleratorRedstoneScreen extends Screen {
         return 4 + headerH + 3 + bodyH + 3;
     }
 
-    private void drawCard(GuiGraphicsExtractor g, GuideCard card, int x, int y, int w, int h) {
+    private void drawCard(GuiGraphics g, GuideCard card, int x, int y, int w, int h) {
         g.fill(x, y, x + w, y + h, 0xFF171B22);
         g.fill(x, y, x + 2, y + h, card.accent());
-        g.outline(x, y, w, h, 0xFF2D3542);
+        g.renderOutline(x, y, w, h, 0xFF2D3542);
 
         int hx = x + 6;
         int hy = y + 4;
@@ -1015,11 +1010,11 @@ public final class AcceleratorRedstoneScreen extends Screen {
         if (!card.icons().isEmpty()) {
             var pose = g.pose();
             for (int i = 0; i < card.icons().size(); i++) {
-                pose.pushMatrix();
-                pose.translate(hx + i * 13, hy);
-                pose.scale(0.75f, 0.75f);
-                g.fakeItem(card.icons().get(i), 0, 0);
-                pose.popMatrix();
+                pose.pushPose();
+                pose.translate(hx + i * 13, hy, 0);
+                pose.scale(0.75f, 0.75f, 1);
+                g.renderFakeItem(card.icons().get(i), 0, 0);
+                pose.popPose();
             }
             iconAreaW = card.icons().size() * 13 + 3;
         }
@@ -1029,7 +1024,7 @@ public final class AcceleratorRedstoneScreen extends Screen {
         int headerH = Math.max(card.icons().isEmpty() ? 10 : 13, titleWrapped.size() * 9 + 1);
         int ty = hy + Math.max(0, (headerH - titleWrapped.size() * 9) / 2);
         for (var line : titleWrapped) {
-            g.text(font, line, hx + iconAreaW, ty, card.accent(), false);
+            g.drawString(font, line, hx + iconAreaW, ty, card.accent(), false);
             ty += 9;
         }
 
@@ -1041,14 +1036,14 @@ public final class AcceleratorRedstoneScreen extends Screen {
         for (int p = 0; p < card.paragraphs().size(); p++) {
             var para = card.paragraphs().get(p);
             for (var line : font.split(para.text(), bodyW)) {
-                g.text(font, line, hx, by, para.color(), false);
+                g.drawString(font, line, hx, by, para.color(), false);
                 by += LINE_H;
             }
             if (p + 1 < card.paragraphs().size()) by += 3;
         }
     }
 
-    private void drawComparatorTable(GuiGraphicsExtractor g, int x, int y, int w, int h,
+    private void drawComparatorTable(GuiGraphics g, int x, int y, int w, int h,
                                      int mx, int my, List<Component> tipOut) {
         OritechTheme.inset(g, x, y, w, h);
         text.line(g, font, tr("accel.rs.table_header"), x + 5, y + 4, w - 10, OritechTheme.ORANGE_BRIGHT, false);

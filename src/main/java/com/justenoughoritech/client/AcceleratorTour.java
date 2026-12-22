@@ -4,7 +4,7 @@ import com.justenoughoritech.accel.AcceleratorDesigner.GoalMode;
 import com.justenoughoritech.accel.AcceleratorRedstoneGuide.Guide;
 import com.justenoughoritech.accel.AcceleratorSimulation.InjectionMode;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import org.joml.Vector3f;
@@ -170,13 +170,13 @@ final class AcceleratorTour {
     }
 
     // Use the very same projection, occupied bounds and scale as the submitted 3D frame.
-    void drawLabels(GuiGraphicsExtractor g, AssemblyPreview.State view, Point hover,
+    void drawLabels(GuiGraphics g, AssemblyPreview.State view, Point hover,
                     int x, int y, int width, int height) {
         labels.clear();
         if (view == null || !showLabels) return;
         int right = x + width, bottom = y + height;
         var font = Minecraft.getInstance().font;
-        var pose = g.pose();
+        var pose = g.pose().last().pose();
         Point highlight = hover != null ? hover : focus;
         for (var entry : positions.entrySet()) {
             Point point = entry.getKey();
@@ -185,8 +185,8 @@ final class AcceleratorTour {
             var pos = new Vector3f(cell.getX() + .5f - view.centerX(), .8f - view.centerY(),
                     cell.getZ() + .5f - view.centerZ());
             view.orientation().transform(pos);
-            int px = Math.round(((view.x0() + view.x1()) * .5f + pos.x * view.scale() - pose.m20()) / pose.m00());
-            int py = Math.round(((view.y0() + view.y1()) * .5f - pos.y * view.scale() - pose.m21()) / pose.m11());
+            int px = Math.round(((view.x0() + view.x1()) * .5f + pos.x * view.scale() - pose.m30()) / pose.m00());
+            int py = Math.round(((view.y0() + view.y1()) * .5f - pos.y * view.scale() - pose.m31()) / pose.m11());
             if (px < x + 3 || px >= right - 3 || py < y + 3 || py >= bottom - 3) continue;
             int w = font.width(point.name()) + 6;
             int left = Math.clamp(px + (px < x + width / 2 ? 10 : -w - 10), x + 1, right - w - 1);
@@ -197,10 +197,10 @@ final class AcceleratorTour {
             int mid = label.y() + 6;
             g.fill(px, Math.min(py, mid), px + 1, Math.max(py, mid) + 1, ink);
             g.fill(Math.min(px, left), mid, Math.max(px + 1, left + w), mid + 1, ink);
-            g.outline(px - 2, py - 2, 5, 5, ink);
+            g.renderOutline(px - 2, py - 2, 5, 5, ink);
             g.fill(left, label.y(), left + w, label.y() + 12, hot ? point.color : 0xFF171B22);
-            g.outline(left, label.y(), w, 12, ink);
-            g.text(font, Component.literal(point.name()), left + 3, label.y() + 2,
+            g.renderOutline(left, label.y(), w, 12, ink);
+            g.drawString(font, Component.literal(point.name()), left + 3, label.y() + 2,
                     hot ? OritechTheme.TEXT_DARK : ink, false);
         }
     }

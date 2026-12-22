@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 for Minecraft 1.21.1 • NeoForge
+
+Just Enough Oritech by **NiceClown**.
+
+- Ported the reactor and both accelerator editors, 3D previews, auto-design, world guides, blueprints, scanner and printer to Minecraft 1.21.1 and Java 21.
+- Added native EMI categories and controller lookups. JEI remains available separately. With both installed the simulator opens in EMI by default.
+- Adapted reactor IDs, physics checks, recipes, server configuration, block placement, data components, input handling and rendering to Oritech 1.2.x and NeoForge 21.1.
+- Updated the English and Russian viewer hints and Jade settings.
+
+## Earlier releases for Minecraft 26.1.2
+
 ## 1.1.1 — Unified Simulator UI, Guided Simple Mode, Interactive 3D Labels & Portal/Modpack Fixes
 
 Just Enough Oritech by **NiceClown**.

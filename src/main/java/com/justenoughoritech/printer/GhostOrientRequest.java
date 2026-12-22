@@ -7,7 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
@@ -39,7 +39,7 @@ public record GhostOrientRequest(
     }
 
     public static final Type<GhostOrientRequest> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "ghost_orient"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "ghost_orient"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, GhostOrientRequest> CODEC = StreamCodec.of(
             (buf, req) -> {
@@ -93,13 +93,13 @@ public record GhostOrientRequest(
         if (!pos.closerToCenterThan(player.position(), MAX_ASSIST_RANGE)) return false;
         if (!level.hasChunkAt(pos) || !level.mayInteract(player, pos)) return false;
 
-        Identifier id = Identifier.tryParse(blockId);
+        ResourceLocation id = ResourceLocation.tryParse(blockId);
         if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) return false;
-        Block expectedBlock = BuiltInRegistries.BLOCK.getValue(id);
+        Block expectedBlock = BuiltInRegistries.BLOCK.get(id);
         BlockState current = level.getBlockState(pos);
         if (!current.is(expectedBlock)) return false;
 
-        Map<String, String> effective = adjustForRedstone(level, pos, blockId, properties);
+        Map<String, String> effective = PlacementStates.adjustForRedstone(level, pos, blockId, properties);
         BlockState desired = PlacementStates.applyProperties(current, effective);
         if (desired.equals(current)) return false;
 
@@ -108,20 +108,5 @@ public record GhostOrientRequest(
             PlacementStates.resetAcceleratorCache(pos);
         }
         return updated;
-    }
-
-    /** Respects live redstone power when placing a switch ring so it does not fight neighbor redstone. */
-    private static Map<String, String> adjustForRedstone(ServerLevel level, BlockPos pos,
-                                                         String blockId, Map<String, String> props) {
-        if (AcceleratorParts.RING_BLOCK.equals(blockId)
-                && "0".equals(props.get("redstone_state"))
-                && ("1".equals(props.get("bent")) || "2".equals(props.get("bent")))
-                && level.hasNeighborSignal(pos)) {
-            var adjusted = new LinkedHashMap<>(props);
-            adjusted.put("redstone_state", props.get("bent"));
-            adjusted.put("bent", "0");
-            return adjusted;
-        }
-        return props;
     }
 }

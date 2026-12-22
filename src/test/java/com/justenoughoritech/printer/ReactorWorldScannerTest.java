@@ -15,7 +15,7 @@ class ReactorWorldScannerTest {
     private static final ReactorParts.Part ROD =
             new ReactorParts.Part("oritech:reactor_rod", "Rod", null, ReactorParts.Kind.ROD, 1, 1);
     private static final ReactorParts.Part VENT =
-            new ReactorParts.Part("oritech:reactor_heat_vent", "Vent", null, ReactorParts.Kind.VENT, 0, 0);
+            new ReactorParts.Part("oritech:reactor_vent", "Vent", null, ReactorParts.Kind.VENT, 0, 0);
     private static final Map<String, ReactorParts.Part> PARTS = Map.of(
             ROD.id(), ROD,
             VENT.id(), VENT

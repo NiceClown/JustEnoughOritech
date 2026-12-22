@@ -8,7 +8,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import snownee.jade.api.BlockAccessor;
 import snownee.jade.api.IBlockComponentProvider;
@@ -20,13 +20,12 @@ import snownee.jade.api.IWailaPlugin;
 import snownee.jade.api.WailaPlugin;
 import snownee.jade.api.config.IPluginConfig;
 import snownee.jade.api.ui.BoxStyle;
-import snownee.jade.api.ui.JadeUI;
-import snownee.jade.api.view.ProgressView;
+import snownee.jade.api.ui.IElementHelper;
 
 /** Optional Jade tooltip provider for the Reactor 3D Printer. */
 @WailaPlugin
 public final class JEOJadePlugin implements IWailaPlugin {
-    private static final Identifier UID = Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "reactor_printer");
+    private static final ResourceLocation UID = ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "reactor_printer");
 
     @Override
     public void register(IWailaCommonRegistration registration) {
@@ -42,7 +41,7 @@ public final class JEOJadePlugin implements IWailaPlugin {
         INSTANCE;
 
         @Override
-        public Identifier getUid() {
+        public ResourceLocation getUid() {
             return UID;
         }
 
@@ -78,7 +77,7 @@ public final class JEOJadePlugin implements IWailaPlugin {
         INSTANCE;
 
         @Override
-        public Identifier getUid() {
+        public ResourceLocation getUid() {
             return UID;
         }
 
@@ -86,13 +85,13 @@ public final class JEOJadePlugin implements IWailaPlugin {
         public void appendTooltip(ITooltip tooltip, BlockAccessor accessor, IPluginConfig config) {
             var data = accessor.getServerData();
             if (!data.contains("hasJob")) return;
-            if (!data.getBooleanOr("hasJob", false)) {
+            if (!data.getBoolean("hasJob")) {
                 tooltip.add(Component.translatable("gui.just_enough_oritech.printer_state.0").withStyle(ChatFormatting.GRAY));
                 return;
             }
-            String name = data.getStringOr("name", "");
-            int w = data.getIntOr("w", 0), l = data.getIntOr("l", 0), h = data.getIntOr("h", 0);
-            boolean accel = data.getBooleanOr("accel", false);
+            String name = data.getString("name");
+            int w = data.getInt("w"), l = data.getInt("l"), h = data.getInt("h");
+            boolean accel = data.getBoolean("accel");
             Component size = Component.literal(accel ? (w + "×" + l) : (w + "×" + l + "×" + h)).withStyle(ChatFormatting.AQUA);
             if (!name.isBlank()) {
                 tooltip.add(Component.literal(name + " ").withStyle(ChatFormatting.GOLD).append(size));
@@ -101,8 +100,8 @@ public final class JEOJadePlugin implements IWailaPlugin {
                         w, l, h).withStyle(ChatFormatting.AQUA));
             }
 
-            int modeOrd = Math.clamp(data.getIntOr("mode", 0), 0, PrinterControlRequest.OperationMode.values().length - 1);
-            int rsOrd = Math.clamp(data.getIntOr("redstone", 0), 0, PrinterControlRequest.RedstoneMode.values().length - 1);
+            int modeOrd = Math.clamp(data.getInt("mode"), 0, PrinterControlRequest.OperationMode.values().length - 1);
+            int rsOrd = Math.clamp(data.getInt("redstone"), 0, PrinterControlRequest.RedstoneMode.values().length - 1);
             var mode = PrinterControlRequest.OperationMode.values()[modeOrd];
             var rs = PrinterControlRequest.RedstoneMode.values()[rsOrd];
             Component modeText = Component.translatable("gui.just_enough_oritech.printer_mode." + (mode == PrinterControlRequest.OperationMode.DECONSTRUCT ? "deconstruct" : "build"))
@@ -114,23 +113,21 @@ public final class JEOJadePlugin implements IWailaPlugin {
             }).withStyle(ChatFormatting.GRAY);
             tooltip.add(modeText.copy().append(Component.literal(" • ").withStyle(ChatFormatting.DARK_GRAY)).append(rsText));
 
-            int state = data.getIntOr("state", 0);
+            int state = data.getInt("state");
             ChatFormatting stateColor = state == 5 ? ChatFormatting.GREEN
                     : (state == 3 || state == 4 || state == 6 || state == 7) ? ChatFormatting.RED : ChatFormatting.WHITE;
             tooltip.add(Component.translatable("gui.just_enough_oritech.printer_state." + state).withStyle(stateColor));
 
-            int done = Math.max(0, data.getIntOr("done", 0));
-            int rawTotal = data.getIntOr("total", 0);
+            int done = Math.max(0, data.getInt("done"));
+            int rawTotal = data.getInt("total");
             int total = Math.max(1, rawTotal);
             float ratio = Math.clamp(done / (float) total, 0f, 1f);
             int barColor = state == 5 ? 0xFF3C8527
                     : (mode == PrinterControlRequest.OperationMode.DECONSTRUCT ? 0xFFD18B33 : 0xFF35B8CC);
             Component progressLabel = Component.literal(done + " / " + total + " (" + Math.round(ratio * 100f) + "%)");
-            tooltip.add(JadeUI.progress(new ProgressView(
-                    ProgressView.Part.of(ratio, barColor),
-                    progressLabel,
-                    JadeUI.progressStyle(),
-                    BoxStyle.DEFAULT_NESTED_BOX)));
+            var elements = IElementHelper.get();
+            tooltip.add(elements.progress(ratio, progressLabel, elements.progressStyle().color(barColor),
+                    BoxStyle.getNestedBox(), false));
             if (rawTotal > 0 && done < rawTotal && state != 5) {
                 int rate = PrinterControlRequest.blocksPerTick(rawTotal);
                 int eta = PrinterControlRequest.etaSeconds(rawTotal - done, rawTotal);
@@ -140,12 +137,12 @@ public final class JEOJadePlugin implements IWailaPlugin {
                 ).withStyle(ChatFormatting.GRAY));
             }
 
-            int missingCount = data.getIntOr("missingCount", 0);
+            int missingCount = data.getInt("missingCount");
             if (missingCount > 0) {
-                var id = Identifier.tryParse(data.getStringOr("missingItem", ""));
+                var id = ResourceLocation.tryParse(data.getString("missingItem"));
                 if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
-                    var stack = new ItemStack(BuiltInRegistries.ITEM.getValue(id));
-                    tooltip.add(JadeUI.smallItem(stack));
+                    var stack = new ItemStack(BuiltInRegistries.ITEM.get(id));
+                    tooltip.add(elements.smallItem(stack));
                     tooltip.append(Component.translatable("gui.just_enough_oritech.jade.missing",
                             stack.getHoverName(), missingCount).withStyle(ChatFormatting.RED));
                 }

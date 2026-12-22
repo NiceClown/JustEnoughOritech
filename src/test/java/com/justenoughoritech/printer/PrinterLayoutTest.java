@@ -26,8 +26,8 @@ class PrinterLayoutTest {
 
     private static final ReactorParts.Part SINGLE = part("oritech:reactor_rod", ReactorParts.Kind.ROD, 1, 1);
     private static final ReactorParts.Part DOUBLE = part("oritech:reactor_double_rod", ReactorParts.Kind.ROD, 2, 4);
-    private static final ReactorParts.Part VENT = part("oritech:reactor_heat_vent", ReactorParts.Kind.VENT, 0, 0);
-    private static final ReactorParts.Part ABSORBER = part("oritech:reactor_heat_absorber", ReactorParts.Kind.ABSORBER, 0, 0);
+    private static final ReactorParts.Part VENT = part("oritech:reactor_vent", ReactorParts.Kind.VENT, 0, 0);
+    private static final ReactorParts.Part ABSORBER = part("oritech:reactor_condenser", ReactorParts.Kind.ABSORBER, 0, 0);
     private static final ReactorParts.Part PIPE = part("oritech:reactor_heat_pipe", ReactorParts.Kind.PIPE, 0, 0);
 
     private static final Map<String, ReactorParts.Part> PARTS = Map.of(

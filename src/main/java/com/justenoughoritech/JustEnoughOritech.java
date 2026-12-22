@@ -26,7 +26,7 @@ public final class JustEnoughOritech {
         modBus.addListener(RegisterPayloadHandlersEvent.class, this::registerPayloads);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLogin);
         NeoForge.EVENT_BUS.addListener(this::onDatapackSync);
-        if (FMLEnvironment.getDist() == Dist.CLIENT) registerClient(modBus);
+        if (FMLEnvironment.dist == Dist.CLIENT) registerClient(modBus);
     }
 
     private static void registerClient(IEventBus modBus) {

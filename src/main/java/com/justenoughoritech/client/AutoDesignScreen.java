@@ -3,7 +3,7 @@ package com.justenoughoritech.client;
 import com.justenoughoritech.sim.ReactorDesigner;
 import com.justenoughoritech.sim.ReactorParts;
 import com.justenoughoritech.sim.ReactorSimulation;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
@@ -71,8 +71,8 @@ final class AutoDesignScreen extends Screen {
         target.setValue(targetText);
         target.setResponder(value -> {targetText=value; invalidateResult();});
 
-        riskButton=addRenderableWidget(CycleButton.builder(AutoDesignScreen::riskName,risk)
-                .withValues(ReactorDesigner.Risk.values()).displayOnlyValue()
+        riskButton=addRenderableWidget(CycleButton.builder(AutoDesignScreen::riskName)
+                .withValues(ReactorDesigner.Risk.values()).withInitialValue(risk).displayOnlyValue()
                 .withTooltip(value -> Tooltip.create(tr("auto_risk_note."+value.name().toLowerCase(Locale.ROOT))))
                 .create(left+panelWidth/2,top+47,panelWidth/2-8,18,tr("auto_risk"),(button,value) -> {
                     risk=value;
@@ -98,8 +98,8 @@ final class AutoDesignScreen extends Screen {
             button.setStyle(allowed.contains(rod.id()) ? OritechTheme.ButtonStyle.GREEN : OritechTheme.ButtonStyle.DARK);
             rodButtons.add(button);
         }
-        coolingButton=addRenderableWidget(CycleButton.builder(AutoDesignScreen::coolingName,coolingMode)
-                .withValues(ReactorDesigner.CoolingMode.values()).displayOnlyValue()
+        coolingButton=addRenderableWidget(CycleButton.builder(AutoDesignScreen::coolingName)
+                .withValues(ReactorDesigner.CoolingMode.values()).withInitialValue(coolingMode).displayOnlyValue()
                 .withTooltip(value -> Tooltip.create(tr("auto_cooling_tip")))
                 .create(left+panelWidth-coolingWidth-8,top+83,coolingWidth,18,tr("auto_cooling"),(button,value) -> {
                     coolingMode=value;
@@ -228,7 +228,7 @@ final class AutoDesignScreen extends Screen {
     }
     @Override public boolean isPauseScreen() { return false; }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor graphics,int mouseX,int mouseY,float partialTick) {
+    @Override public void renderBackground(GuiGraphics graphics,int mouseX,int mouseY,float partialTick) {
         graphics.fill(0,0,width,height,0xA8101216);
         OritechTheme.panel(graphics,left,top,panelWidth,HEIGHT);
         OritechTheme.headerBar(graphics,left+1,top+1,panelWidth-2,20);
@@ -239,7 +239,7 @@ final class AutoDesignScreen extends Screen {
         line(graphics,tr("auto_rods"),8,71,panelWidth-24-coolingWidth,OritechTheme.TEXT_DARK);
         line(graphics,tr("auto_cooling"),panelWidth-coolingWidth-8,71,coolingWidth,OritechTheme.TEXT_DARK);
         for (int i=0;i<rods.size();i++)
-            graphics.fakeItem(new ItemStack(rods.get(i).block()),rodPositions.get(i),top+84);
+            graphics.renderFakeItem(new ItemStack(rods.get(i).block()),rodPositions.get(i),top+84);
 
         OritechTheme.inset(graphics,left+6,top+129,panelWidth-12,83);
         if (busy) {
@@ -268,14 +268,13 @@ final class AutoDesignScreen extends Screen {
         }
         if (result!=null && result.dangerous()!=null)
             paragraph(graphics,dangerSummary(result.dangerous()),10,196,panelWidth-20,2,OritechTheme.STATUS_WARN);
-        super.extractRenderState(graphics,mouseX,mouseY,partialTick);
     }
 
-    private void line(GuiGraphicsExtractor graphics,Component label,int x,int y,int width,int color) {
+    private void line(GuiGraphics graphics,Component label,int x,int y,int width,int color) {
         text.line(graphics,font,label,left+x,top+y,width,color,false);
     }
 
-    private void paragraph(GuiGraphicsExtractor graphics,Component label,int x,int y,int width,int rows,int color) {
+    private void paragraph(GuiGraphics graphics,Component label,int x,int y,int width,int rows,int color) {
         text.paragraph(graphics,font,label,left+x,top+y,width,rows,color);
     }
 }

@@ -1,6 +1,5 @@
 package com.justenoughoritech.sim;
 
-import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -49,13 +48,13 @@ class ReactorDesignerTest {
     @Test
     void findsStableDesignForSmallReactor() {
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(0, false));
         assertNotNull(result.safe(), "expected a stable design");
         assertTrue(result.safe().rodBlocks() > 0);
-        assertTrue(result.safe().layout().width() <= 66);
-        assertTrue(result.safe().layout().length() <= 66);
-        assertTrue(result.safe().layout().height() <= 66);
+        assertTrue(result.safe().layout().width() <= ReactorConfig.DEFAULT.maxSize());
+        assertTrue(result.safe().layout().length() <= ReactorConfig.DEFAULT.maxSize());
+        assertTrue(result.safe().layout().height() <= ReactorConfig.DEFAULT.maxSize());
         assertTrue(result.safe().peakHeat() <= ReactorConfig.DEFAULT.maxHeat());
     }
 
@@ -65,7 +64,7 @@ class ReactorDesignerTest {
         layout.resize(9, 9, 66);
         layout.setHeight(3, 66);
         var result = ReactorDesigner.find(layout, ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(2000, true));
         assertNotNull(result.safe(), "expected a stable design");
         assertTrue(result.safe().exportRate() >= 2000,
@@ -78,7 +77,7 @@ class ReactorDesignerTest {
         layout.resize(6, 4, 66);
         layout.setHeight(3, 66);
         var result = ReactorDesigner.find(layout, ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(0, false));
         assertNotNull(result.safe(), "expected a stable design on a wide layout");
     }
@@ -89,7 +88,7 @@ class ReactorDesignerTest {
         layout.resize(9, 9, 66);
         layout.setHeight(3, 66);
         var result = ReactorDesigner.find(layout, ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(10_000, true));
         assertNotNull(result.safe(), "expected a stable design");
         assertTrue(result.safe().exportRate() >= 10_000,
@@ -129,7 +128,7 @@ class ReactorDesignerTest {
         layout.resize(2, 10, 66);
         layout.setHeight(10, 66);
         var result = ReactorDesigner.find(layout, ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(2000, true));
         assertNotNull(result.safe(), "expected a stable design from a stretched starting layout");
         var design = result.safe().layout();
@@ -141,7 +140,7 @@ class ReactorDesignerTest {
     @Test
     void findsTinyTarget10() {
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(10, false));
         assertNotNull(result.safe(), "expected a stable design for 10 RF/t");
         assertTrue(result.safe().exportRate() >= 10);
@@ -150,7 +149,7 @@ class ReactorDesignerTest {
     @Test
     void findsTinyTarget100() {
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(100, false));
         assertNotNull(result.safe(), "expected a stable design for 100 RF/t");
         assertTrue(result.safe().exportRate() >= 100);
@@ -160,7 +159,7 @@ class ReactorDesignerTest {
     @org.junit.jupiter.api.Timeout(30)
     void handlesMillionTarget() {
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(1_000_000, true));
         assertNotNull(result.safe(), "expected the best stable design for a 1M RF/t request");
         var design = result.safe();
@@ -174,7 +173,7 @@ class ReactorDesignerTest {
                 Set.of("test:single", "test:double", "test:quad"), false,
                 ReactorDesigner.CoolingMode.AUTO);
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY, cautious);
+                new ReactorInputs.Fuel(null, 10_000), null, cautious);
         if (result.safe() != null) {
             assertTrue((long) result.safe().peakHeat() * 100
                     <= (long) ReactorConfig.DEFAULT.maxHeat() * 65);
@@ -185,7 +184,7 @@ class ReactorDesignerTest {
     void returnsNothingWhenCancelled() {
         var cancelled = new AtomicBoolean(true);
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(true),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(1000, true), cancelled::get);
         assertNull(result.safe());
         assertNull(result.dangerous());
@@ -194,7 +193,7 @@ class ReactorDesignerTest {
     @Test
     void needsCoolingParts() {
         var result = ReactorDesigner.find(layout(), ReactorConfig.DEFAULT, parts(false),
-                new ReactorInputs.Fuel(ItemStack.EMPTY, 10_000), ItemStack.EMPTY,
+                new ReactorInputs.Fuel(null, 10_000), null,
                 request(1000, false));
         assertNull(result.safe());
         assertNull(result.dangerous());

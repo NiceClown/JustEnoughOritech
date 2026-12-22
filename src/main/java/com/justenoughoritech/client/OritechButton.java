@@ -1,7 +1,7 @@
 package com.justenoughoritech.client;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
@@ -23,7 +23,7 @@ final class OritechButton extends Button {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         OritechTheme.button(graphics, getX(), getY(), getWidth(), getHeight(), style, isHoveredOrFocused(), active);
         var font = Minecraft.getInstance().font;
         int color = OritechTheme.buttonTextColor(style, active);

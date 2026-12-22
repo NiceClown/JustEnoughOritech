@@ -7,7 +7,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Rotation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -73,7 +73,7 @@ public record PrinterControlRequest(BlockPos printer, Action action, int x, int 
     }
 
     public static final Type<PrinterControlRequest> TYPE =
-            new Type<>(Identifier.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "printer_control"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(JustEnoughOritech.MOD_ID, "printer_control"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, PrinterControlRequest> CODEC = StreamCodec.of(
             (buf, req) -> {
@@ -83,7 +83,7 @@ public record PrinterControlRequest(BlockPos printer, Action action, int x, int 
                 buf.writeVarInt(req.y());
                 buf.writeVarInt(req.z());
                 Direction.STREAM_CODEC.encode(buf, req.face());
-                Rotation.STREAM_CODEC.encode(buf, req.rotation());
+                buf.writeEnum(req.rotation());
             },
             buf -> new PrinterControlRequest(
                     buf.readBlockPos(),
@@ -92,7 +92,7 @@ public record PrinterControlRequest(BlockPos printer, Action action, int x, int 
                     buf.readVarInt(),
                     buf.readVarInt(),
                     Direction.STREAM_CODEC.decode(buf),
-                    Rotation.STREAM_CODEC.decode(buf)
+                    buf.readEnum(Rotation.class)
             )
     );
 
@@ -129,15 +129,15 @@ public record PrinterControlRequest(BlockPos printer, Action action, int x, int 
         if (!pos.closerToCenterThan(player.position(), maxRange)
                 || !level.hasChunkAt(pos)
                 || !(level.getBlockEntity(pos) instanceof PrinterEntity printer)) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_missing"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.printer_missing"), true);
             return;
         }
         if (!level.mayInteract(player, pos) || !printer.authorized(player)) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_access"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.printer_access"), true);
             return;
         }
         if (printer.handleControl(player, request) && request.action() == Action.SET_ANCHOR) {
-            player.sendOverlayMessage(Component.translatable("gui.just_enough_oritech.printer_anchored_msg"));
+            player.displayClientMessage(Component.translatable("gui.just_enough_oritech.printer_anchored_msg"), true);
         }
     }
 }

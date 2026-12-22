@@ -2,7 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.justenoughoritech.mixin",
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "JAVA_21",
   "client": ["KeyboardHandlerMixin"],
   "injectors": {"defaultRequire": 1},
   "overwrites": {"requireAnnotations": true}
